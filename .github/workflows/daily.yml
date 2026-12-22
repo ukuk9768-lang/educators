@@ -1,0 +1,48 @@
+name: Daily Reel
+on:
+  schedule:
+    - cron: "0 13 * * *"   # 13:00 UTC = 6:00 pm Pakistan time
+  workflow_dispatch:
+    inputs:
+      post:
+        description: "Publish to Instagram"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency: daily-reel
+jobs:
+  reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - run: pip install -r requirements.txt
+      - run: python -m piper.download_voices en_US-ljspeech-medium
+      - name: Make the video (and post it when allowed)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          SHOULD_POST: ${{ (github.event_name == 'schedule' && vars.AUTO_POST == 'true') || inputs.post == true }}
+        run: |
+          if [ "$SHOULD_POST" = "true" ]; then python bot.py --post; else python bot.py; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reel
+          path: |
+            out/reel.mp4
+            out/caption.txt
+      - name: Remember what was posted
+        run: |
+          if [ -f history.json ]; then
+            git config user.name "reel-bot"
+            git config user.email "reel-bot@users.noreply.github.com"
+            git add history.json
+            git diff --cached --quiet || (git commit -m "Update history" && git push)
+          fi
