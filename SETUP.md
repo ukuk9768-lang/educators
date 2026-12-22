@@ -27,7 +27,7 @@ In your repository: **Settings > Secrets and variables > Actions**.
 - Run the workflow once with "Publish to Instagram" ticked, and check your Instagram.
 - After that it posts every day at 6:00 pm Pakistan time by itself.
 
-It then posts daily at about 6:00 pm Pakistan time (GitHub can run late).
+GitHub can start scheduled runs late.
 To stop it, add a variable `AUTO_POST` = `false` (**Variables** tab).
 
 ## Good to know
