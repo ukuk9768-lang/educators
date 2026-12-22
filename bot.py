@@ -1,12 +1,15 @@
 """Daily dev Reel: find repos, narrate, animate, post. Run with --post to publish."""
-import argparse, array, datetime as dt, functools, io, json, math, os, random, re, subprocess, sys, time, wave
+import argparse, datetime as dt, functools, io, json, math, os, random, re, subprocess, time
 from pathlib import Path
 
+import numpy as np
 import requests
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+import host
+import sound
+
 W, H, FPS = 1080, 1920, 30
-VOICE = os.getenv("VOICE", "en_US-ljspeech-medium")
 API = "https://graph.facebook.com/" + os.getenv("GRAPH_VERSION", "v25.0")
 HANDLE = "@educators_.files"
 OUT, HISTORY = Path("out"), Path("history.json")
@@ -74,10 +77,6 @@ def build_scenes(repos, tip):
     scenes.append({"title": "Follow for more", "body": "New developer finds every day " + HANDLE,
                    "say": "Follow for daily developer finds."})
     return scenes
-
-
-def speak(text, path):
-    subprocess.run([sys.executable, "-m", "piper", "-m", VOICE, "-f", str(path), "--", text], check=True)
 
 
 @functools.lru_cache(maxsize=None)
@@ -175,131 +174,275 @@ def window(lines, t, height):
     return img
 
 
-def make_music(path, seconds, rate=48000):
-    """A soft chord loop made by the program itself, so there are no music rights to worry about."""
-    chords = [(220.0, 261.63, 329.63), (174.61, 220.0, 261.63), (196.0, 246.94, 293.66), (164.81, 207.65, 246.94)]
-    loop = array.array("h")
-    for chord in chords:
-        for n in range(rate * 2):
-            t = n / rate
-            pad = sum(math.sin(2 * math.pi * f * t) for f in chord) / 3 * min(t * 4, 1, (2 - t) * 4)
-            beat = t % 0.5
-            pluck = math.sin(2 * math.pi * chord[int(t * 4) % 3] * 2 * t) * math.exp(-((t % 0.25) * 18))
-            kick = math.sin(2 * math.pi * 55 * beat) * math.exp(-beat * 22)
-            loop.append(int(9000 * (0.55 * pad + 0.3 * pluck + 0.6 * kick)))
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
-        data = loop.tobytes()
-        w.writeframes(data * (int(seconds / 8) + 1))
-
-
 ACCENTS = [(88, 166, 255), (188, 130, 255), (63, 210, 120), (255, 166, 77), (255, 110, 150), (80, 220, 220)]
 
 
-def background(t, accent):
-    bg = Image.new("RGB", (135, 240), (10, 13, 20))
-    d = ImageDraw.Draw(bg, "RGBA")
-    for i, colour in enumerate([accent + (85,), (120, 90, 255, 55), accent + (45,)]):
-        x = 68 + 55 * math.sin(t * 0.35 + i * 2.1)
-        y = 120 + 90 * math.cos(t * 0.27 + i * 1.7)
-        r = 40 + 8 * math.sin(t * 0.8 + i)
-        d.ellipse((x - r, y - r, x + r, y + r), fill=colour)
-    big = bg.filter(ImageFilter.GaussianBlur(9)).resize((W, H), Image.BICUBIC)
-    g = ImageDraw.Draw(big, "RGBA")
-    shift = int(t * 30) % 120
-    for x in range(0, W + 1, 120):
-        g.line((x, 0, x, H), fill=(255, 255, 255, 9), width=2)
-    for y in range(shift, H, 120):
-        g.line((0, y, W, y), fill=(255, 255, 255, 9), width=2)
-    return big
+@functools.lru_cache(maxsize=None)
+def sky(i):
+    """Night-to-dawn gradient with a moon, one mood per scene."""
+    top, bottom = [((14, 16, 48), (70, 40, 120)), ((8, 30, 60), (20, 110, 130)), ((40, 14, 62), (150, 50, 110)),
+                   ((10, 24, 52), (60, 80, 170)), ((46, 22, 40), (190, 90, 70)), ((16, 16, 52), (100, 50, 150))][i % 6]
+    k = np.linspace(0, 1, H)[:, None, None]
+    grad = (np.array(top) * (1 - k) + np.array(bottom) * k).astype(np.uint8)
+    img = Image.fromarray(np.repeat(grad, W, axis=1), "RGB")
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse((760, 1060, 1010, 1310), fill=(255, 240, 200, 90))
+    img.paste(glow.filter(ImageFilter.GaussianBlur(40)), (0, 0), glow.filter(ImageFilter.GaussianBlur(40)))
+    ImageDraw.Draw(img).ellipse((820, 1120, 950, 1250), fill=(255, 244, 214))
+    return img
 
 
-def draw_scene(scene, visual, t, dur, accent):
-    """All foreground layers of one scene at time t."""
+@functools.lru_cache(maxsize=None)
+def skyline(layer):
+    """A row of buildings that can scroll forever."""
+    rng = random.Random(layer)
+    colour = [(36, 30, 78, 255), (22, 20, 54, 255)][layer]
+    img = Image.new("RGBA", (W * 2, 620), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    x = 0
+    while x < W:
+        bw, bh = rng.randint(90, 190), rng.randint(180, 420) - layer * 60
+        bw = min(bw, W - x)
+        for off in (0, W):
+            d.rounded_rectangle((x + off, 620 - bh, x + off + bw - 8, 640), 14, fill=colour)
+        for wy in range(620 - bh + 24, 560, 46):
+            for wx in range(x + 18, x + bw - 36, 42):
+                if rng.random() < 0.28:
+                    for off in (0, W):
+                        d.rectangle((wx + off, wy, wx + off + 16, wy + 22), fill=(255, 214, 120, 170 - layer * 40))
+        x += bw
+    return img
+
+
+def backdrop(i, T, accent):
+    img = sky(i).copy()
+    d = ImageDraw.Draw(img, "RGBA")
+    rng = random.Random(11)
+    for _ in range(70):                                  # twinkling stars
+        x, y, ph = rng.randrange(W), rng.randrange(60, 1100), rng.random() * 6
+        r = 2 + 2.5 * max(0, math.sin(T * 2.4 + ph))
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(255, 255, 255, 170))
+    s = (T * 1.7) % 1                                     # shooting star
+    if int(T * 1.7) % 4 == 0:
+        x, y = 1150 - 900 * s, 260 + 420 * s
+        d.line((x, y, x + 150, y - 70), fill=(255, 255, 255, int(220 * (1 - s))), width=5)
+    for layer, speed, y in ((0, 18, 1100), (1, 42, 1190)):
+        sl = skyline(layer)
+        img.paste(sl, (-int(T * speed) % W - W, y), sl)
+    d.rectangle((0, 1765, W, H), fill=(20, 18, 46, 255))
+    d.line((0, 1765, W, 1765), fill=accent + (255,), width=10)
+    for x in range(-int(T * 90) % 160 - 160, W, 160):
+        d.line((x, 1840, x + 80, 1840), fill=accent + (130,), width=12)
+    return img
+
+
+def outlined(d, xy, text, f, fill, stroke=7, anchor=None):
+    d.text(xy, text, font=f, fill=fill, stroke_width=stroke, stroke_fill=(16, 16, 36), anchor=anchor)
+
+
+def star_shape(d, x, y, r, angle, fill):
+    pts = []
+    for n in range(10):
+        a = angle + n * math.pi / 5
+        rr = r if n % 2 == 0 else r * 0.45
+        pts.append((x + rr * math.sin(a), y - rr * math.cos(a)))
+    d.polygon(pts, fill=fill)
+
+
+def rocket(layer, x, y, t, accent):
+    r = Image.new("RGBA", (260, 420), (0, 0, 0, 0))
+    d = ImageDraw.Draw(r)
+    flame = 80 + 40 * abs(math.sin(t * 23))
+    d.polygon([(95, 280), (165, 280), (130, 280 + flame)], fill=(255, 170, 50))
+    d.polygon([(110, 280), (150, 280), (130, 280 + flame * 0.6)], fill=(255, 240, 150))
+    for side in (-1, 1):
+        d.polygon([(130 + side * 45, 190), (130 + side * 105, 295), (130 + side * 40, 270)], fill=accent)
+    d.ellipse((72, 30, 188, 290), fill=(240, 244, 255), outline=(24, 28, 46), width=8)
+    d.ellipse((100, 110, 160, 170), fill=(90, 190, 255), outline=(24, 28, 46), width=8)
+    r = r.rotate(-35, Image.BICUBIC)
+    layer.alpha_composite(r, (int(x), int(y)))
+
+
+def props(layer, d, scene, i, last, t, accent):
+    """Things that move around the host, different in each kind of scene."""
+    if i == 0:
+        k = clamp(t / 2.6)
+        if k < 1:
+            rocket(layer, -260 + 1400 * k, 1430 - 900 * k * k, t, accent)
+    elif "rank" in scene and t > 1.0:                    # burst of stars
+        age = t - 1.0
+        rng = random.Random(i)
+        for _ in range(26):
+            a, v = rng.uniform(-1.5, 1.5), rng.uniform(380, 900)
+            x = W / 2 + math.sin(a) * v * age
+            y = 1420 - math.cos(a) * v * age + 650 * age * age
+            if age < 1.7 and 0 < x < W:
+                star_shape(d, x, y, 24, age * rng.uniform(-5, 5), (255, 214, 80, int(255 * clamp(1.7 - age))))
+    elif scene.get("label"):                             # light bulb idea
+        k = back((t - 0.6) / 0.5) if t > 0.6 else 0
+        if k > 0:
+            x, y, r = 870, 1270 + 14 * math.sin(t * 3), 70 * k
+            for n in range(9):
+                a = n * math.tau / 9 + t
+                d.line((x + math.sin(a) * r * 1.3, y + math.cos(a) * r * 1.3,
+                        x + math.sin(a) * r * 1.75, y + math.cos(a) * r * 1.75), fill=(255, 230, 120, 230), width=10)
+            d.ellipse((x - r, y - r, x + r, y + r), fill=(255, 220, 80), outline=(16, 16, 36), width=8)
+            d.rounded_rectangle((x - r * 0.45, y + r * 0.85, x + r * 0.45, y + r * 1.45), 12,
+                                fill=(180, 190, 210), outline=(16, 16, 36), width=6)
+    if i == last:                                        # floating hearts
+        rng = random.Random(5)
+        for n in range(16):
+            x, sp = rng.randrange(80, 1000), rng.uniform(220, 420)
+            y = 1800 - ((t * sp + n * 137) % 900)
+            x += 30 * math.sin(t * 3 + n)
+            r = rng.randrange(16, 32)
+            fill = (255, 90, 140, 220)
+            d.ellipse((x - r, y - r * 0.6, x, y + r * 0.4), fill=fill)
+            d.ellipse((x, y - r * 0.6, x + r, y + r * 0.4), fill=fill)
+            d.polygon([(x - r, y), (x + r, y), (x, y + r * 1.2)], fill=fill)
+
+
+def chunks(say):
+    """Short caption groups of a few words, split at sentence ends."""
+    out, cur = [], []
+    for word in say.split():
+        cur.append(word)
+        if len(cur) == 4 or len(" ".join(cur)) > 20 or word[-1] in ".!?:":
+            out.append(cur)
+            cur = []
+    return out + ([cur] if cur else [])
+
+
+def captions(d, say, t, speech, accent):
+    groups = chunks(say)
+    weight = lambda w: len(w) + 2 + (6 if w[-1] in ".!?:," else 0)
+    total = sum(weight(w) for g in groups for w in g)
+    pos, spans = 0, []
+    for g in groups:
+        span = []
+        for w in g:
+            span.append((w, speech * pos / total, speech * (pos + weight(w)) / total))
+            pos += weight(w)
+        spans.append(span)
+    current = next((g for g in spans if t < g[-1][2]), spans[-1])
+    words, f, _ = layout(" ".join(w for w, _, _ in current), 70, True, 940, 2)
+    pop = 0.85 + 0.15 * back((t - current[0][1]) / 0.2)
+    for (word, x, y, width), (_, a, b) in zip(words, current):
+        active = a <= t < b
+        yy = 935 + y - (10 if active else 0) + (1 - pop) * 120
+        if active:
+            d.rounded_rectangle((x - 14, yy - 8, x + width + 14, yy + f.size + 18), 20, fill=accent)
+        outlined(d, (x, yy), word, f, (16, 16, 36) if active else (255, 255, 255), 0 if active else 8)
+
+
+def draw_scene(scene, visual, i, last, t, mouth, accent):
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     picture, code = visual
+    dur, speech = scene["dur"], scene["speech"]
 
-    # visual card: pops in, then floats
     card = zoomed(picture, t / dur) if picture else window(code, t, 490)
-    scale = 0.7 + 0.3 * back(t / 0.55)
-    card = card.resize((int(card.width * scale), int(card.height * scale)), Image.BILINEAR)
-    cy = 545 + int(9 * math.sin(t * 1.8))
-    layer.alpha_composite(card, ((W - card.width) // 2, cy - card.height // 2))
+    s = 0.6 + 0.4 * back(t / 0.55)
+    card = card.resize((int(card.width * s), int(card.height * s)), Image.BILINEAR)
+    card = card.rotate(1.6 * math.sin(t * 1.5), Image.BICUBIC, expand=True)
+    layer.alpha_composite(card, ((W - card.width) // 2, 480 + int(10 * math.sin(t * 2)) - card.height // 2))
 
-    label = f"REPO #{scene['rank']}" if "rank" in scene else scene.get("label")
-    if label:
-        pill(d, W / 2, 860 - int(30 * (1 - ease(t / 0.4))), label, font(38), accent + (255,), (10, 13, 20))
-
-    # title: words rise one after another
-    words, f, height = layout(scene["title"], 82, True, 900, 2)
-    for n, (word, x, y, _) in enumerate(words):
-        k = ease((t - 0.1 - n * 0.09) / 0.45)
-        if k > 0:
-            d.text((x, 925 + y + (1 - k) * 60), word, font=f, fill=(255, 255, 255, int(255 * k)))
-
-    # caption: appears word by word, the word being read is highlighted
-    top = 925 + height + 40
-    words, f, body_height = layout(scene["body"], 52, False, 880, 5)
-    weights = [len(w[0]) + 2 for w in words]
-    pos, speaking = 0.0, max(dur - 1.0, 0.5)
-    for (word, x, y, width), weight in zip(words, weights):
-        start = 0.35 + speaking * pos / sum(weights)
-        end = 0.35 + speaking * (pos + weight) / sum(weights)
-        pos += weight
-        k = ease((t - start + 0.15) / 0.25)
-        if k <= 0:
-            continue
-        active = start <= t < end
-        if active:
-            d.rounded_rectangle((x - 10, top + y - 6, x + width + 10, top + y + f.size + 14), 14, fill=accent + (255,))
-        ink = (10, 13, 20, 255) if active else (230, 237, 243, int(255 * k))
-        d.text((x, top + y + (1 - k) * 18), word, font=f, fill=ink)
-
-    if "stars" in scene and t > 0.6:
-        count = int(scene["stars"] * ease((t - 0.6) / 1.4))
+    if "stars" in scene and t > 0.9:
+        count = int(scene["stars"] * ease((t - 0.9) / 1.4))
         text = f"\u2605 {count:,}" + (f"   {scene['lang']}" if scene["lang"] else "")
-        y = top + body_height + 75 + int(60 * (1 - back((t - 0.6) / 0.5)))
-        pill(d, W / 2, y, text, font(42), (28, 34, 46, 240), (255, 214, 90))
+        pill(d, W / 2, 728 + int(50 * (1 - back((t - 0.9) / 0.5))), text, font(42), (28, 34, 60, 255), (255, 214, 90))
+
+    title = f"#{scene['rank']}  {scene['title']}" if "rank" in scene else scene["title"]
+    words, f, _ = layout(title, 80, True, 960, 1)
+    for n, (word, x, y, _) in enumerate(words):
+        k = back((t - 0.1 - n * 0.09) / 0.4) if t > 0.1 + n * 0.09 else 0
+        if k:
+            outlined(d, (x, 805 + y + (1 - k) * 70), word, f, (255, 255, 255), 9)
+
+    captions(d, scene["say"], t - 0.3, speech, accent)
+    props(layer, d, scene, i, last, t, accent)
+
+    # the host: chooses a gesture for the moment
+    walking = i == 0 and t < 1.3
+    if i == 0:
+        steps = [(0, "rest"), (1.3, "wave"), (3.2, "point")]
+    elif i == last:
+        steps = [(0, "explain"), (1.2, "cheer"), (2.6, "wave")]
+    elif "rank" in scene:
+        steps = [(0, "point"), (1.0, "cheer"), (2.2, "explain"), (dur * 0.7, "point")]
+    else:
+        steps = [(0, "think"), (1.4, "point"), (3.0, "explain")]
+    idx = max(n for n, (at, _) in enumerate(steps) if at <= t)
+    at, gesture = steps[idx]
+    previous = steps[idx - 1][1] if idx else "rest"
+    jump = 0
+    if gesture == "cheer" and t - at < 0.7:
+        jump = math.sin(math.pi * (t - at) / 0.7) * 110
+    size = 0.86                                          # leaves room for the captions above
+    wide, tall = int(host.CW * size), int(host.CH * size)
+    x = (W - wide) / 2
+    if walking:
+        x = -wide + (x + wide) * ease(t / 1.3)
+    shadow = 130 - jump * 0.4
+    d.ellipse((x + wide / 2 - shadow, 1750, x + wide / 2 + shadow, 1790), fill=(0, 0, 0, 110))
+    bot_img = host.robot(t, gesture, previous, ease((t - at) / 0.3), mouth, accent,
+                         walking=walking, look=0.6 * math.sin(t * 0.9), happy=gesture == "cheer")
+    bot_img = bot_img.resize((wide, tall), Image.LANCZOS)
+    layer.alpha_composite(bot_img, (max(int(x), 0), int(1778 - 760 * size - jump)), (max(int(-x), 0), 0))
+    buddy = host.drone(t, accent)
+    bx = 110 + 45 * math.sin(t * 1.3 + i)
+    by = 1360 + 60 * math.sin(t * 2.1)
+    layer.alpha_composite(buddy, (int(bx - 60), int(by)))
     return layer
 
 
-def render(scenes, durations, audio, out, visuals):
+def render(scenes, out, visuals):
+    voices, starts, effects, total = [], [], [], 0.0
+    for i, scene in enumerate(scenes):
+        v = sound.speak(scene["say"])
+        scene["speech"] = len(v) / sound.RATE
+        scene["dur"] = math.ceil((scene["speech"] + 0.75) * FPS) / FPS
+        voices.append(v)
+        starts.append(total + 0.3)
+        effects += [(total, "whoosh", 0.35), (total + 0.05, "pop", 0.25)]
+        if "rank" in scene:
+            effects.append((total + 1.0, "sparkle", 0.22))
+        total += scene["dur"]
+    voice = sound.mix(voices, starts, effects, total, OUT / "audio.wav")
+    hop = sound.RATE // FPS
+    loud = np.array([np.sqrt(np.mean(voice[n:n + hop] ** 2)) for n in range(0, len(voice), hop)])
+    loud = np.clip(loud / max(np.percentile(loud, 95), 1e-6), 0, 1)
+
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-           "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", str(audio)]
-    music = Path("music.mp3")
-    if not music.exists():
-        music = OUT / "music.wav"
-        make_music(music, sum(durations))
-    cmd += ["-stream_loop", "-1", "-i", str(music), "-filter_complex",
-            "[2:a]volume=0.14[m];[1:a][m]amix=inputs=2:duration=first:normalize=0[a]",
-            "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
-            "-movflags", "+faststart", "-shortest", str(out)]
+           "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", str(OUT / "audio.wav"),
+           "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+           "-movflags", "+faststart", "-shortest", str(out)]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    done, count = 0.0, len(scenes)
-    for i, (scene, dur, visual) in enumerate(zip(scenes, durations, visuals)):
-        accent = ACCENTS[i % len(ACCENTS)]
+    count, frame_no, done = len(scenes), 0, 0.0
+    for i, (scene, visual) in enumerate(zip(scenes, visuals)):
+        accent, dur = ACCENTS[i % len(ACCENTS)], scene["dur"]
         for n in range(round(dur * FPS)):
             t = n / FPS
-            frame = background(done + t, accent)
-            layer = draw_scene(scene, visual, t, dur, accent)
-            leaving = clamp((t - (dur - 0.22)) / 0.22) if i < count - 1 else 0
-            entering = ease(t / 0.3) if i else 1
-            offset = int(-W * leaving ** 2 + W * 0.35 * (1 - entering))
-            if i and entering < 1:
-                layer.putalpha(layer.getchannel("A").point(lambda v: int(v * entering)))
-            frame.paste(layer, (offset, 0), layer)
+            frame = backdrop(i, done + t, accent)
+            mouth = float(loud[min(frame_no, len(loud) - 1)])
+            layer = draw_scene(scene, visual, i, count - 1, t, mouth, accent)
+            frame.paste(layer, (0, 0), layer)
+            if i and t < 0.28:                           # colour wipe between scenes
+                k = ease(t / 0.28)
+                ImageDraw.Draw(frame).polygon([(k * 1500 - 200, 0), (W + 300, 0), (W + 300, H), (k * 1500 - 420, H)],
+                                              fill=accent) if k < 0.98 else None
             d = ImageDraw.Draw(frame)
             seg = (W - 100 - 10 * (count - 1)) / count
             for s in range(count):
                 x = 50 + s * (seg + 10)
-                d.rounded_rectangle((x, 150, x + seg, 162), 6, fill=(60, 68, 82))
+                d.rounded_rectangle((x, 150, x + seg, 162), 6, fill=(90, 96, 130))
                 part = 1 if s < i else (t / dur if s == i else 0)
                 if part * seg > 12:
                     d.rounded_rectangle((x, 150, x + seg * part, 162), 6, fill=accent)
-            d.text((W / 2, 215), HANDLE, font=font(34), fill=(150, 160, 175), anchor="mm")
+            d.text((W / 2, 215), HANDLE, font=font(34), fill=(215, 220, 240), anchor="mm")
             proc.stdin.write(frame.tobytes())
+            frame_no += 1
         done += dur
     proc.stdin.close()
     if proc.wait():
@@ -316,41 +459,6 @@ def build_visuals(repos, tip):
     visuals.append((None, ["# tip of the day", f"$ {tip[0]}"[:40], "saved to your toolbox"]))
     visuals.append((None, ["$ follow " + HANDLE, "new video every day", "see you tomorrow!"]))
     return visuals
-
-
-def add_whoosh(data, rate):
-    """Soft swish at the start of a scene, mixed under the voice (16-bit mono)."""
-    samples, noise, low = array.array("h", data), random.Random(7), 0.0
-    length = min(int(rate * 0.28), len(samples))
-    for n in range(length):
-        k = n / length
-        low += (0.05 + 0.5 * k) * (noise.uniform(-1, 1) - low)
-        v = samples[n] + int(low * math.sin(math.pi * k) ** 2 * 7000)
-        samples[n] = max(-32768, min(32767, v))
-    return samples.tobytes()
-
-
-def make_audio(scenes):
-    """One narration file, each scene padded to a whole number of frames."""
-    durations, chunks, params = [], [], None
-    for i, scene in enumerate(scenes):
-        path = OUT / f"v{i}.wav"
-        speak(scene["say"], path)
-        with wave.open(str(path)) as w:
-            params = w.getparams()
-            data = w.readframes(w.getnframes())
-        rate, frame_bytes = params.framerate, params.nchannels * params.sampwidth
-        secs = math.ceil((len(data) / frame_bytes / rate + 0.45) * FPS) / FPS
-        data += b"\0" * (round(secs * rate) * frame_bytes - len(data))
-        if i:
-            data = add_whoosh(data, rate)
-        durations.append(secs)
-        chunks.append(data)
-    audio = OUT / "voice.wav"
-    with wave.open(str(audio), "wb") as w:
-        w.setparams(params)
-        w.writeframes(b"".join(chunks))
-    return audio, durations
 
 
 def check(response):
@@ -399,9 +507,9 @@ def main():
         return
     tip = TIPS[dt.date.today().toordinal() % len(TIPS)]
     scenes = build_scenes(repos, tip)
-    audio, durations = make_audio(scenes)
     video = OUT / "reel.mp4"
-    render(scenes, durations, audio, video, build_visuals(repos, tip))
+    render(scenes, video, build_visuals(repos, tip))
+    durations = [sc["dur"] for sc in scenes]
     links = "\n".join(f"github.com/{r['full']}" for r in repos)
     caption = (f"New repos for developers ({today})\n\n{links}\n\nCheck a project before you run it. "
                "Narrated by an AI voice.\n\n#developers #github #opensource #coding #programming")

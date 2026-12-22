@@ -1,3 +1,4 @@
-piper-tts
+kokoro-onnx
+numpy
 pillow
 requests

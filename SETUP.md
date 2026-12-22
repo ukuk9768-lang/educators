@@ -1,6 +1,6 @@
 # Daily dev Reel: setup
 
-Free tools: GitHub Actions, Piper voice, Python, FFmpeg, Instagram publishing API.
+Free tools: GitHub Actions, Kokoro voice, Python, FFmpeg, Instagram publishing API.
 Do the parts in order. Never paste a token into a chat.
 
 ## Part 1: GitHub (make a test video)
@@ -25,10 +25,10 @@ In your repository: **Settings > Secrets and variables > Actions**.
 - Secret `IG_USER_ID` = `17841437952134623`
 - Secret `IG_TOKEN` = the Vibess Page token from Part 2
 - Run the workflow once with "Publish to Instagram" ticked, and check your Instagram.
-- If that worked: **Variables** tab > new variable `AUTO_POST` = `true`.
+- After that it posts every day at 6:00 pm Pakistan time by itself.
 
 It then posts daily at about 6:00 pm Pakistan time (GitHub can run late).
-To stop it, delete `AUTO_POST`.
+To stop it, add a variable `AUTO_POST` = `false` (**Variables** tab).
 
 ## Good to know
 - It reads GitHub descriptions as written by each project. It filters obvious risky words and unlicensed repos, but cannot verify claims. Check your page now and then.
