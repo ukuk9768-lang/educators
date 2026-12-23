@@ -405,7 +405,7 @@ def render(scenes, out, visuals):
         scene["dur"] = math.ceil((scene["speech"] + 0.75) * FPS) / FPS
         voices.append(v)
         starts.append(total + 0.3)
-        effects += [(total, "whoosh", 0.3), (total + 0.02, "boom", 0.5), (total + 0.05, "pop", 0.2)]
+        effects += [(total, "whoosh", 0.3), (total + 0.02, "boom", 0.5), (total + 0.05, "beep", 0.3), (total + 0.25, "typing", 0.45)]
         if i:
             effects.append((total - 0.7, "riser", 0.18))
         if "rank" in scene:
@@ -479,10 +479,15 @@ def check(response):
 def trending_track():
     """One of Instagram's trending music tracks, or None. Changes from day to day."""
     try:
-        found = check(requests.get(f"{API}/ig_audio", timeout=30,
-                                   headers={"Authorization": f"Bearer {os.environ['IG_TOKEN']}"},
-                                   params={"audio_type": "music", "user_id": os.environ["IG_USER_ID"]}))["audio"]
-        found = [a for a in found if not BLOCK.search(f"{a.get('title', '')} {a.get('display_artist', '')}")][:5]
+        found = []
+        for query in ("technology", "electronic", "synthwave"):      # tech-style music, not film songs
+            found = check(requests.get(f"{API}/ig_audio", timeout=30,
+                                       headers={"Authorization": f"Bearer {os.environ['IG_TOKEN']}"},
+                                       params={"audio_type": "music", "search_query": query,
+                                               "user_id": os.environ["IG_USER_ID"]}))["audio"]
+            found = [a for a in found if not BLOCK.search(f"{a.get('title', '')} {a.get('display_artist', '')}")][:5]
+            if found:
+                break
         track = found[dt.date.today().toordinal() % len(found)]
         print(f"Trending track: {track.get('title')} - {track.get('display_artist')}")
         return track
@@ -543,7 +548,6 @@ def upload(video, caption, track=None):
 
 def prepare(video, caption):
     """Uploads with trending music if Instagram allows it, otherwise with the built-in beat."""
-    # Off by default: Instagram accepted an attached track but the published Reel had no music.
     track = trending_track() if os.getenv("TRENDING") == "1" else None
     if track:
         try:

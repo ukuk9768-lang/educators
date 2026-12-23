@@ -49,7 +49,7 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           AGAIN: ${{ inputs.again == true && '--again' || '' }}
-          TRENDING: ${{ inputs.trending == true && '1' || '0' }}
+          TRENDING: ${{ (github.event_name == 'schedule' || inputs.trending == true) && '1' || '0' }}
           SHOULD_POST: ${{ (github.event_name == 'schedule' && vars.AUTO_POST != 'false') || inputs.post == true }}
         run: |
           if [ "$SHOULD_POST" = "true" ] && [ -n "$IG_TOKEN" ] && [ -n "$IG_USER_ID" ]; then python bot.py --post $AGAIN; else python bot.py; fi

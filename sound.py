@@ -16,7 +16,7 @@ def speak(text):
     if _engine is None:
         from kokoro_onnx import Kokoro
         _engine = Kokoro(str(MODELS / "kokoro-v1.0.onnx"), str(MODELS / "voices-v1.0.bin"))
-    audio, rate = _engine.create(text, voice=VOICE, speed=1.12, lang="en-us")
+    audio, rate = _engine.create(text, voice=VOICE, speed=1.0, lang="en-us")
     n = int(len(audio) * RATE / rate)
     out = np.interp(np.linspace(0, len(audio) - 1, n), np.arange(len(audio)), audio).astype(np.float32)
     return out / max(np.abs(out).max(), 1e-6) * 0.89
@@ -41,7 +41,7 @@ def add(track, at, sound, pan=0.0, gain=1.0):
 
 def music(seconds):
     """An upbeat loop written here note by note, so there are no music rights to worry about."""
-    bpm, rng = 124, np.random.default_rng(3)
+    bpm, rng = 112, np.random.default_rng(3)
     beat = 60 / bpm
     chords = [(57, 60, 64, 67), (53, 57, 60, 64), (48, 52, 55, 59), (55, 59, 62, 64)]
     tr = np.zeros((int((seconds + 2) * RATE), 2), np.float32)
@@ -113,6 +113,25 @@ def riser():
     return (noise * 0.6 + 0.3 * np.sin(2 * np.pi * np.cumsum(300 + 1500 * k * k) / RATE)) * k ** 2
 
 
+def typing():
+    """Keyboard clicks while the code window types."""
+    rng = np.random.default_rng(12)
+    out = np.zeros(int(1.3 * RATE))
+    click = np.diff(rng.uniform(-1, 1, 481)) * np.exp(-np.arange(480) / 70)
+    at = 0.0
+    while at < 1.25:
+        i = int(at * RATE)
+        out[i:i + 480] += click * rng.uniform(0.5, 1.0)
+        at += rng.uniform(0.055, 0.12)
+    return out
+
+
+def beep():
+    """A short two-note digital chirp."""
+    notes = [np.sign(np.sin(tone(f, 0.07))) * 0.35 * np.hanning(int(0.07 * RATE)) for f in (988, 1480)]
+    return np.concatenate(notes)
+
+
 def backing(seconds):
     """music.mp3 from the repository if there is one (use only music you may use), else the built-in beat."""
     if not Path("music.mp3").exists():
@@ -137,7 +156,7 @@ def mix(voices, starts, effects, total, out, clean_out):
     track = backing(total)[:n] * duck[:, None]
     track += voice[:, None]
     bare = np.repeat(voice[:, None], 2, axis=1)                 # voice and effects only
-    bank = {"whoosh": whoosh(), "pop": pop(), "sparkle": sparkle(), "boom": boom(), "riser": riser()}
+    bank = {"whoosh": whoosh(), "pop": pop(), "sparkle": sparkle(), "boom": boom(), "riser": riser(), "typing": typing(), "beep": beep()}
     for at, name, gain in effects:
         add(track, at, bank[name], 0, gain)
         add(bare, at, bank[name], 0, gain)
