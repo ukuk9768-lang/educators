@@ -1,5 +1,5 @@
 """Daily dev Reel: find repos, narrate, animate, post. Run with --post to publish."""
-import argparse, datetime as dt, functools, io, json, math, os, random, re, subprocess, time
+import argparse, base64, datetime as dt, functools, io, json, math, os, random, re, subprocess, time
 from pathlib import Path
 
 import numpy as np
@@ -491,6 +491,26 @@ def trending_track():
         return None
 
 
+def host(video):
+    """A public address for the video, on a 'media' branch that only ever holds the latest one."""
+    repo, auth = os.environ["GITHUB_REPOSITORY"], {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"]}
+    git = f"https://api.github.com/repos/{repo}/git"
+
+    def send(method, path, body):
+        r = requests.request(method, f"{git}/{path}", headers=auth, json=body, timeout=300)
+        r.raise_for_status()
+        return r.json()
+
+    blob = send("POST", "blobs", {"content": base64.b64encode(video.read_bytes()).decode(), "encoding": "base64"})
+    tree = send("POST", "trees", {"tree": [{"path": "reel.mp4", "mode": "100644", "type": "blob", "sha": blob["sha"]}]})
+    commit = send("POST", "commits", {"message": "Latest Reel", "tree": tree["sha"], "parents": []})["sha"]
+    if requests.get(f"{git}/ref/heads/media", headers=auth, timeout=30).ok:
+        send("PATCH", "refs/heads/media", {"sha": commit, "force": True})
+    else:
+        send("POST", "refs", {"ref": "refs/heads/media", "sha": commit})
+    return f"https://raw.githubusercontent.com/{repo}/{commit}/reel.mp4"
+
+
 def upload(video, caption, track=None):
     """Sends the video to Instagram and waits until it is ready. Nothing is public yet."""
     user, token = os.environ["IG_USER_ID"], os.environ["IG_TOKEN"]
@@ -498,13 +518,16 @@ def upload(video, caption, track=None):
     data = {"media_type": "REELS", "upload_type": "resumable", "caption": caption,
             "thumb_offset": 1800}                                    # cover picture: the hook, fully shown
     if track:                                                        # music stays quiet under the voice
-        data["audio_configuration"] = json.dumps({"audio_id": track["audio_id"], "audio_volume": 18,
+        data["audio_configuration"] = json.dumps({"audio_id": track["audio_id"], "audio_volume": 35,
                                                   "video_volume": 100})
+        del data["upload_type"]                                      # music needs Instagram to fetch the file itself
+        data["video_url"] = host(video)
     box = check(requests.post(f"{API}/{user}/media", headers=auth, timeout=60, data=data))
-    size = video.stat().st_size
-    with video.open("rb") as fh:
-        check(requests.post(box["uri"], data=fh, timeout=600,
-                            headers={"Authorization": f"OAuth {token}", "offset": "0", "file_size": str(size)}))
+    if not track:
+        size = video.stat().st_size
+        with video.open("rb") as fh:
+            check(requests.post(box["uri"], data=fh, timeout=600,
+                                headers={"Authorization": f"OAuth {token}", "offset": "0", "file_size": str(size)}))
     for _ in range(60):
         status = check(requests.get(f"{API}/{box['id']}", headers=auth, timeout=30,
                                     params={"fields": "status_code,status"}))
