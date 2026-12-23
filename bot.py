@@ -491,7 +491,7 @@ def trending_track():
         return None
 
 
-def host(video):
+def public_url(video):
     """A public address for the video, on a 'media' branch that only ever holds the latest one."""
     repo, auth = os.environ["GITHUB_REPOSITORY"], {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"]}
     git = f"https://api.github.com/repos/{repo}/git"
@@ -521,7 +521,7 @@ def upload(video, caption, track=None):
         data["audio_configuration"] = json.dumps({"audio_id": track["audio_id"], "audio_volume": 35,
                                                   "video_volume": 100})
         del data["upload_type"]                                      # music needs Instagram to fetch the file itself
-        data["video_url"] = host(video)
+        data["video_url"] = public_url(video)
     box = check(requests.post(f"{API}/{user}/media", headers=auth, timeout=60, data=data))
     if not track:
         size = video.stat().st_size
