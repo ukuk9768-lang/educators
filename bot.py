@@ -411,7 +411,7 @@ def render(scenes, out, visuals):
         if "rank" in scene:
             effects.append((total + 1.0, "sparkle", 0.22))
         total += scene["dur"]
-    voice = sound.mix(voices, starts, effects, total, OUT / "audio.wav")
+    voice = sound.mix(voices, starts, effects, total, OUT / "audio.wav", OUT / "clean.wav")
     hop = sound.RATE // FPS
     loud = np.array([np.sqrt(np.mean(voice[n:n + hop] ** 2)) for n in range(0, len(voice), hop)])
     loud = np.clip(loud / max(np.percentile(loud, 95), 1e-6), 0, 1)
@@ -451,6 +451,10 @@ def render(scenes, out, visuals):
     proc.stdin.close()
     if proc.wait():
         raise RuntimeError("ffmpeg failed")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(out), "-i", str(OUT / "clean.wav"),
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", "-shortest",
+                    str(out.with_name("reel_voice.mp4"))], check=True)
 
 
 def build_visuals(repos, tip):
@@ -472,12 +476,31 @@ def check(response):
     return body
 
 
-def publish(video, caption):
+def trending_track():
+    """One of Instagram's trending music tracks, or None. Changes from day to day."""
+    try:
+        found = check(requests.get(f"{API}/ig_audio", timeout=30,
+                                   headers={"Authorization": f"Bearer {os.environ['IG_TOKEN']}"},
+                                   params={"audio_type": "music", "user_id": os.environ["IG_USER_ID"]}))["audio"]
+        found = [a for a in found if not BLOCK.search(f"{a.get('title', '')} {a.get('display_artist', '')}")][:5]
+        track = found[dt.date.today().toordinal() % len(found)]
+        print(f"Trending track: {track.get('title')} - {track.get('display_artist')}")
+        return track
+    except Exception as e:
+        print("No trending track available:", e)
+        return None
+
+
+def upload(video, caption, track=None):
+    """Sends the video to Instagram and waits until it is ready. Nothing is public yet."""
     user, token = os.environ["IG_USER_ID"], os.environ["IG_TOKEN"]
     auth = {"Authorization": f"Bearer {token}"}
-    box = check(requests.post(f"{API}/{user}/media", headers=auth, timeout=60,
-                              data={"media_type": "REELS", "upload_type": "resumable", "caption": caption,
-                                    "thumb_offset": 1800}))          # cover picture: the hook, fully shown
+    data = {"media_type": "REELS", "upload_type": "resumable", "caption": caption,
+            "thumb_offset": 1800}                                    # cover picture: the hook, fully shown
+    if track:                                                        # music stays quiet under the voice
+        data["audio_configuration"] = json.dumps({"audio_id": track["audio_id"], "audio_volume": 18,
+                                                  "video_volume": 100})
+    box = check(requests.post(f"{API}/{user}/media", headers=auth, timeout=60, data=data))
     size = video.stat().st_size
     with video.open("rb") as fh:
         check(requests.post(box["uri"], data=fh, timeout=600,
@@ -492,8 +515,27 @@ def publish(video, caption):
         time.sleep(10)
     else:
         raise RuntimeError("Instagram took too long to process the video")
+    return box["id"]
+
+
+def prepare(video, caption):
+    """Uploads with trending music if Instagram allows it, otherwise with the built-in beat."""
+    track = trending_track()
+    if track:
+        try:
+            box = upload(video.with_name("reel_voice.mp4"), caption, track)
+            print("Trending music attached.")
+            return box
+        except Exception as e:
+            print("Trending music was refused, using the built-in beat:", e)
+    return upload(video, caption)
+
+
+def publish(video, caption):
+    user, auth = os.environ["IG_USER_ID"], {"Authorization": f"Bearer {os.environ['IG_TOKEN']}"}
+    box = prepare(video, caption)
     return check(requests.post(f"{API}/{user}/media_publish", headers=auth, timeout=60,
-                               data={"creation_id": box["id"]}))["id"]
+                               data={"creation_id": box}))["id"]
 
 
 def write_links(history):
@@ -548,6 +590,9 @@ def main():
         HISTORY.write_text(json.dumps(history[-200:], indent=1))
         write_links(history[-200:])
         print("Posted:", media_id)
+    elif os.getenv("IG_TOKEN") and os.getenv("IG_USER_ID"):
+        prepare(video, caption)                       # test run: upload and check, but never publish
+        print("Test only. Nothing was published.")
 
 
 if __name__ == "__main__":

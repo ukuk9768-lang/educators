@@ -122,7 +122,7 @@ def backing(seconds):
     return np.frombuffer(raw, np.float32).reshape(-1, 2).copy()
 
 
-def mix(voices, starts, effects, total, out):
+def mix(voices, starts, effects, total, out, clean_out):
     """voices/starts: narration and when each begins. effects: (time, name, gain)."""
     n = int(total * RATE)
     voice = np.zeros(n, np.float32)
@@ -136,13 +136,15 @@ def mix(voices, starts, effects, total, out):
     duck = np.repeat(0.62 - 0.40 * np.clip(talking * 1.6, 0, 1), hop)[:n]
     track = backing(total)[:n] * duck[:, None]
     track += voice[:, None]
+    bare = np.repeat(voice[:, None], 2, axis=1)                 # voice and effects only
     bank = {"whoosh": whoosh(), "pop": pop(), "sparkle": sparkle(), "boom": boom(), "riser": riser()}
     for at, name, gain in effects:
         add(track, at, bank[name], 0, gain)
+        add(bare, at, bank[name], 0, gain)
     fade = int(0.8 * RATE)
-    track[-fade:] *= np.linspace(1, 0, fade)[:, None]
-    track = np.tanh(track)                        # soft limit, no harsh clipping
-    with wave.open(str(out), "wb") as w:
-        w.setnchannels(2); w.setsampwidth(2); w.setframerate(RATE)
-        w.writeframes((track * 32767).astype(np.int16).tobytes())
+    for data, path in ((track, out), (bare, clean_out)):
+        data[-fade:] *= np.linspace(1, 0, fade)[:, None]
+        with wave.open(str(path), "wb") as w:                  # tanh: soft limit, no harsh clipping
+            w.setnchannels(2); w.setsampwidth(2); w.setframerate(RATE)
+            w.writeframes((np.tanh(data) * 32767).astype(np.int16).tobytes())
     return voice
