@@ -4,6 +4,9 @@ Projects shown in the Reels. Check a project before you run it.
 
 ## 2026-12-23
 
+- [GuangYiDing/OPPO-Pad-Mini-macOS-Release](https://github.com/GuangYiDing/OPPO-Pad-Mini-macOS-Release)
+- [Bndrwe/bob](https://github.com/Bndrwe/bob)
+- [nexu-io/opentv](https://github.com/nexu-io/opentv)
 - [saadkamal/opensky](https://github.com/saadkamal/opensky)
 - [azakhary/humanoit](https://github.com/azakhary/humanoit)
 - [lymvista/DeskDive](https://github.com/lymvista/DeskDive)
