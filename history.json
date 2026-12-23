@@ -6,5 +6,13 @@
    "the-shop/mitnc",
    "jonathanmuller/NoModem"
   ]
+ },
+ {
+  "date": "2026-12-23",
+  "repos": [
+   "saadkamal/opensky",
+   "azakhary/humanoit",
+   "lymvista/DeskDive"
+  ]
  }
 ]
