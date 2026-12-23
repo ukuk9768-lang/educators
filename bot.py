@@ -520,7 +520,8 @@ def upload(video, caption, track=None):
 
 def prepare(video, caption):
     """Uploads with trending music if Instagram allows it, otherwise with the built-in beat."""
-    track = trending_track()
+    # Off by default: Instagram accepted an attached track but the published Reel had no music.
+    track = trending_track() if os.getenv("TRENDING") == "1" else None
     if track:
         try:
             box = upload(video.with_name("reel_voice.mp4"), caption, track)

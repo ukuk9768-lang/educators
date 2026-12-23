@@ -133,7 +133,7 @@ def mix(voices, starts, effects, total, out, clean_out):
     hop = 480
     level = np.array([np.abs(voice[i:i + hop]).max() for i in range(0, n, hop)])
     talking = np.convolve((level > 0.04).astype(float), np.ones(30) / 30, "same")
-    duck = np.repeat(0.62 - 0.40 * np.clip(talking * 1.6, 0, 1), hop)[:n]
+    duck = np.repeat(0.80 - 0.44 * np.clip(talking * 1.6, 0, 1), hop)[:n]
     track = backing(total)[:n] * duck[:, None]
     track += voice[:, None]
     bare = np.repeat(voice[:, None], 2, axis=1)                 # voice and effects only
