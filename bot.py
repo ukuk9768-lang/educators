@@ -12,7 +12,7 @@ import sound
 W, H, FPS = 1080, 1920, 30
 API = "https://graph.facebook.com/" + os.getenv("GRAPH_VERSION", "v25.0")
 HANDLE = "@educators_.files"
-OUT, HISTORY = Path("out"), Path("history.json")
+OUT, HISTORY, LINKS = Path("out"), Path("history.json"), Path("LINKS.md")
 FONT_DIR = Path("/usr/share/fonts/truetype/dejavu")
 BLOCK = re.compile(r"hack|crack|cheat|exploit|bypass|jailbreak|pentest|stealer|keygen|airdrop|"
                    r"crypto|wallet|casino|betting|porn|nsfw|nude|uncensor|free[- ]?download|activator", re.I)
@@ -491,6 +491,15 @@ def publish(video, caption):
                                data={"creation_id": box["id"]}))["id"]
 
 
+def write_links(history):
+    """One permanent page listing the projects from every posted Reel, newest first."""
+    lines = [f"# Links from {HANDLE}", "", "Projects shown in the Reels. Check a project before you run it."]
+    for day in reversed(history):
+        lines += ["", f"## {day['date']}", ""]
+        lines += [f"- [{name}](https://github.com/{name})" for name in day["repos"]]
+    LINKS.write_text("\n".join(lines) + "\n")
+
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--post", action="store_true", help="publish to Instagram")
@@ -519,6 +528,7 @@ def main():
         media_id = publish(video, caption)
         history.append({"date": today, "repos": [r["full"] for r in repos]})
         HISTORY.write_text(json.dumps(history[-200:], indent=1))
+        write_links(history[-200:])
         print("Posted:", media_id)
 
 

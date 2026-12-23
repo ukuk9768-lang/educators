@@ -56,5 +56,6 @@ jobs:
             git config user.name "reel-bot"
             git config user.email "reel-bot@users.noreply.github.com"
             git add history.json
+            if [ -f LINKS.md ]; then git add LINKS.md; fi
             git diff --cached --quiet || (git commit -m "Update history" && git push)
           fi
