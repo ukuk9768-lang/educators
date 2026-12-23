@@ -2,6 +2,8 @@ name: Daily Reel
 on:
   schedule:
     - cron: "0 13 * * *"   # 13:00 UTC = 6:00 pm Pakistan time
+    - cron: "17 14 * * *"  # backups, in case GitHub skips or a run fails;
+    - cron: "17 16 * * *"  # they do nothing once the day's Reel is posted
   workflow_dispatch:
     inputs:
       post:
@@ -25,6 +27,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main          # the newest history, so a backup run never posts twice
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -74,5 +78,5 @@ jobs:
             git config user.email "reel-bot@users.noreply.github.com"
             git add history.json
             if [ -f LINKS.md ]; then git add LINKS.md; fi
-            git diff --cached --quiet || (git commit -m "Update history" && git push)
+            git diff --cached --quiet || (git commit -m "Update history" && git pull --rebase --autostash && git push)
           fi
