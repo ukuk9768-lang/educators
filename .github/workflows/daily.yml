@@ -8,6 +8,10 @@ on:
         description: "Publish to Instagram"
         type: boolean
         default: false
+      again:
+        description: "Post even if one already went out today"
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency: daily-reel
@@ -40,9 +44,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          AGAIN: ${{ inputs.again == true && '--again' || '' }}
           SHOULD_POST: ${{ (github.event_name == 'schedule' && vars.AUTO_POST != 'false') || inputs.post == true }}
         run: |
-          if [ "$SHOULD_POST" = "true" ] && [ -n "$IG_TOKEN" ] && [ -n "$IG_USER_ID" ]; then python bot.py --post; else python bot.py; fi
+          if [ "$SHOULD_POST" = "true" ] && [ -n "$IG_TOKEN" ] && [ -n "$IG_USER_ID" ]; then python bot.py --post $AGAIN; else python bot.py; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

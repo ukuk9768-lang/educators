@@ -541,9 +541,11 @@ def publish(video, caption):
 def write_links(history):
     """One permanent page listing the projects from every posted Reel, newest first."""
     lines = [f"# Links from {HANDLE}", "", "Projects shown in the Reels. Check a project before you run it."]
-    for day in reversed(history):
-        lines += ["", f"## {day['date']}", ""]
-        lines += [f"- [{name}](https://github.com/{name})" for name in day["repos"]]
+    days = {}
+    for entry in reversed(history):                              # newest first, one heading per day
+        days.setdefault(entry["date"], []).extend(entry["repos"])
+    for day, names in days.items():
+        lines += ["", f"## {day}", ""] + [f"- [{name}](https://github.com/{name})" for name in names]
     LINKS.write_text("\n".join(lines) + "\n")
 
 
@@ -561,11 +563,12 @@ def hashtags(repos):
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--post", action="store_true", help="publish to Instagram")
+    args.add_argument("--again", action="store_true", help="post even if one went out today")
     args = args.parse_args()
     OUT.mkdir(exist_ok=True)
     history = load_history()
     today = dt.date.today().isoformat()
-    if args.post and any(h.get("date") == today for h in history):
+    if args.post and not args.again and any(h.get("date") == today for h in history):
         print("Already posted today.")
         return
     repos = find_repos({name for h in history for name in h["repos"]})
