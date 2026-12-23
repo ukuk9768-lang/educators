@@ -1,5 +1,5 @@
 """Voice (Kokoro), music and sound effects, mixed into one stereo track."""
-import math, os, wave
+import math, os, subprocess, wave
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +16,7 @@ def speak(text):
     if _engine is None:
         from kokoro_onnx import Kokoro
         _engine = Kokoro(str(MODELS / "kokoro-v1.0.onnx"), str(MODELS / "voices-v1.0.bin"))
-    audio, rate = _engine.create(text, voice=VOICE, speed=1.04, lang="en-us")
+    audio, rate = _engine.create(text, voice=VOICE, speed=1.12, lang="en-us")
     n = int(len(audio) * RATE / rate)
     out = np.interp(np.linspace(0, len(audio) - 1, n), np.arange(len(audio)), audio).astype(np.float32)
     return out / max(np.abs(out).max(), 1e-6) * 0.89
@@ -41,7 +41,7 @@ def add(track, at, sound, pan=0.0, gain=1.0):
 
 def music(seconds):
     """An upbeat loop written here note by note, so there are no music rights to worry about."""
-    bpm, rng = 108, np.random.default_rng(3)
+    bpm, rng = 124, np.random.default_rng(3)
     beat = 60 / bpm
     chords = [(57, 60, 64, 67), (53, 57, 60, 64), (48, 52, 55, 59), (55, 59, 62, 64)]
     tr = np.zeros((int((seconds + 2) * RATE), 2), np.float32)
@@ -58,12 +58,15 @@ def music(seconds):
         for side, detune in ((-0.6, 0.997), (0.6, 1.003)):
             pad = sum(np.sin(tone(hz(m) * detune, bar)[:n]) + 0.25 * np.sin(2 * tone(hz(m) * detune, bar)[:n])
                       for m in chord) / 5
-            add(tr, start, pad * env, side, 0.20)
+            pump = 0.3 + 0.7 * np.minimum(1, (np.arange(n) / RATE % beat) / (beat * 0.6))
+            add(tr, start, pad * env * pump, side, 0.22)
         for i in range(4):
             add(tr, start + i * beat, kick, 0, 0.55)
             if i % 2:
                 add(tr, start + i * beat, clap, 0.1, 0.35)
-            add(tr, start + (i + 0.5) * beat, hat, -0.3, 0.45)
+            add(tr, start + (i + 0.5) * beat, hat, -0.3, 0.55)
+            for q in (0.25, 0.75):
+                add(tr, start + (i + q) * beat, hat, 0.4, 0.25)
             t3 = tone(hz(chord[0] - 12), beat * 0.45)
             add(tr, start + (i + 0.5) * beat, (np.sin(t3) + 0.3 * np.sin(2 * t3)) * np.exp(-t3 / t3[-1] * 2.5), 0, 0.32)
         for i, step in enumerate([0, 2, 1, 3, 2, 1, 3, 2]):
@@ -98,6 +101,27 @@ def sparkle():
     return out
 
 
+def boom():
+    t = tone(1, 0.6) / (2 * np.pi)
+    return np.sin(2 * np.pi * (38 * t + 2.5 * (1 - np.exp(-t * 18)))) * np.exp(-t * 6)
+
+
+def riser():
+    n = int(0.7 * RATE)
+    noise = np.diff(np.random.default_rng(9).uniform(-1, 1, n + 1))
+    k = np.linspace(0, 1, n)
+    return (noise * 0.6 + 0.3 * np.sin(2 * np.pi * np.cumsum(300 + 1500 * k * k) / RATE)) * k ** 2
+
+
+def backing(seconds):
+    """music.mp3 from the repository if there is one (use only music you may use), else the built-in beat."""
+    if not Path("music.mp3").exists():
+        return music(seconds)
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-stream_loop", "-1", "-i", "music.mp3", "-t", str(seconds),
+                          "-f", "f32le", "-ac", "2", "-ar", str(RATE), "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.float32).reshape(-1, 2).copy()
+
+
 def mix(voices, starts, effects, total, out):
     """voices/starts: narration and when each begins. effects: (time, name, gain)."""
     n = int(total * RATE)
@@ -110,9 +134,9 @@ def mix(voices, starts, effects, total, out):
     level = np.array([np.abs(voice[i:i + hop]).max() for i in range(0, n, hop)])
     talking = np.convolve((level > 0.04).astype(float), np.ones(30) / 30, "same")
     duck = np.repeat(0.62 - 0.40 * np.clip(talking * 1.6, 0, 1), hop)[:n]
-    track = music(total)[:n] * duck[:, None]
+    track = backing(total)[:n] * duck[:, None]
     track += voice[:, None]
-    bank = {"whoosh": whoosh(), "pop": pop(), "sparkle": sparkle()}
+    bank = {"whoosh": whoosh(), "pop": pop(), "sparkle": sparkle(), "boom": boom(), "riser": riser()}
     for at, name, gain in effects:
         add(track, at, bank[name], 0, gain)
     fade = int(0.8 * RATE)

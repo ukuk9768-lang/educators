@@ -67,15 +67,16 @@ def find_repos(seen, count=3):
 
 
 def build_scenes(repos, tip):
-    scenes = [{"title": "Today on GitHub", "body": f"{len(repos)} new repos developers are starring right now",
-               "say": f"Here are {len(repos)} new GitHub repos getting attention."}]
+    many = f"{len(repos)} new GitHub repo" + ("s" if len(repos) != 1 else "")
+    scenes = [{"title": many, "body": "You should see these",
+               "say": f"Stop scrolling. {many} you should see."}]
     for i, r in enumerate(repos, 1):
         spoken = re.sub(r"[-_]", " ", r["name"])
         scenes.append({"title": r["name"], "body": r["desc"], "rank": i, "stars": r["stars"], "lang": r["lang"],
-                       "say": f"Number {i}. {spoken}. The project describes itself as: {r['desc'].rstrip('.')}."})
+                       "say": f"Number {i}. {spoken}. In their words: {clean(r['desc'], 80).rstrip('.')}."})
     scenes.append({"title": tip[0], "body": tip[1], "label": "DEV TIP", "say": "Today's tip. " + tip[1]})
-    scenes.append({"title": "Follow for more", "body": "New developer finds every day " + HANDLE,
-                   "say": "Follow for daily developer finds."})
+    scenes.append({"title": "Comment LINK", "body": "Follow " + HANDLE + " to get the links",
+                   "say": "Want the links? Follow, then comment LINK, and check your messages."})
     return scenes
 
 
@@ -404,7 +405,9 @@ def render(scenes, out, visuals):
         scene["dur"] = math.ceil((scene["speech"] + 0.75) * FPS) / FPS
         voices.append(v)
         starts.append(total + 0.3)
-        effects += [(total, "whoosh", 0.35), (total + 0.05, "pop", 0.25)]
+        effects += [(total, "whoosh", 0.3), (total + 0.02, "boom", 0.5), (total + 0.05, "pop", 0.2)]
+        if i:
+            effects.append((total - 0.7, "riser", 0.18))
         if "rank" in scene:
             effects.append((total + 1.0, "sparkle", 0.22))
         total += scene["dur"]
@@ -428,10 +431,11 @@ def render(scenes, out, visuals):
             mouth = float(loud[min(frame_no, len(loud) - 1)])
             layer = draw_scene(scene, visual, i, count - 1, t, mouth, accent)
             frame.paste(layer, (0, 0), layer)
-            if i and t < 0.28:                           # colour wipe between scenes
-                k = ease(t / 0.28)
-                ImageDraw.Draw(frame).polygon([(k * 1500 - 200, 0), (W + 300, 0), (W + 300, H), (k * 1500 - 420, H)],
-                                              fill=accent) if k < 0.98 else None
+            z = 1 + 0.10 * (1 - ease(t / 0.45)) + 0.025 * (t / dur)      # punch in, then drift
+            cw, ch = W / z, H / z
+            frame = frame.resize((W, H), Image.BILINEAR, box=((W - cw) / 2, (H - ch) / 2, (W + cw) / 2, (H + ch) / 2))
+            if i and t < 0.12:
+                frame = Image.blend(frame, Image.new("RGB", (W, H), (255, 255, 255)), 0.55 * (1 - t / 0.12))
             d = ImageDraw.Draw(frame)
             seg = (W - 100 - 10 * (count - 1)) / count
             for s in range(count):
@@ -457,7 +461,7 @@ def build_visuals(repos, tip):
         code = [f"$ gh repo view {owner}/", f"    {name[:36]}", f"stars: {r['stars']:,}"]
         visuals.append((picture, code))
     visuals.append((None, ["# tip of the day", f"$ {tip[0]}"[:40], "saved to your toolbox"]))
-    visuals.append((None, ["$ follow " + HANDLE, "new video every day", "see you tomorrow!"]))
+    visuals.append((None, ["> add a comment...", "> LINK", "links sent to your DMs!"]))
     return visuals
 
 
@@ -472,7 +476,8 @@ def publish(video, caption):
     user, token = os.environ["IG_USER_ID"], os.environ["IG_TOKEN"]
     auth = {"Authorization": f"Bearer {token}"}
     box = check(requests.post(f"{API}/{user}/media", headers=auth, timeout=60,
-                              data={"media_type": "REELS", "upload_type": "resumable", "caption": caption}))
+                              data={"media_type": "REELS", "upload_type": "resumable", "caption": caption,
+                                    "thumb_offset": 1800}))          # cover picture: the hook, fully shown
     size = video.stat().st_size
     with video.open("rb") as fh:
         check(requests.post(box["uri"], data=fh, timeout=600,
@@ -500,6 +505,17 @@ def write_links(history):
     LINKS.write_text("\n".join(lines) + "\n")
 
 
+def hashtags(repos):
+    """Instagram allows five. Three fixed ones, then the languages in today's video."""
+    known = {"Python": "#python", "JavaScript": "#javascript", "TypeScript": "#typescript", "Rust": "#rust",
+             "Go": "#golang", "Java": "#java", "C++": "#cpp", "Swift": "#swift", "Kotlin": "#kotlin"}
+    tags = ["#github", "#coding", "#developers"]
+    for tag in [known.get(r["lang"]) for r in repos] + ["#opensource", "#programming"]:
+        if tag and tag not in tags and len(tags) < 5:
+            tags.append(tag)
+    return " ".join(tags)
+
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--post", action="store_true", help="publish to Instagram")
@@ -519,9 +535,11 @@ def main():
     video = OUT / "reel.mp4"
     render(scenes, video, build_visuals(repos, tip))
     durations = [sc["dur"] for sc in scenes]
-    links = "\n".join(f"github.com/{r['full']}" for r in repos)
-    caption = (f"New repos for developers ({today})\n\n{links}\n\nCheck a project before you run it. "
-               "Narrated by an AI voice.\n\n#developers #github #opensource #coding #programming")
+    names = "\n".join(f"{n}. {r['name']}" for n, r in enumerate(repos, 1))
+    caption = (f"{len(repos)} new GitHub repos developers should see 👀\n\n{names}\n\n"
+               "💬 Follow and comment LINK to get the links in your DMs.\n"
+               "📌 Save this for later.\n\nCheck a project before you run it. Narrated by an AI voice.\n\n"
+               + hashtags(repos))
     (OUT / "caption.txt").write_text(caption)
     print(f"Made {video} ({sum(durations):.1f}s)\n{caption}")
     if args.post:
