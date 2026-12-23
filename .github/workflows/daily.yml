@@ -28,7 +28,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - name: Install video tools (gives up and retries if the download server stalls)
+        run: |
+          for try in 1 2 3; do
+            if command -v ffmpeg >/dev/null && [ -d /usr/share/fonts/truetype/dejavu ]; then exit 0; fi
+            sudo timeout 120 apt-get update || true
+            sudo timeout 240 apt-get install -y ffmpeg fonts-dejavu-core && exit 0
+          done
+          exit 1
       - run: pip install -r requirements.txt
       - name: Cache the voice
         id: voice
