@@ -1,9 +1,13 @@
 name: Daily Reel
 on:
   schedule:
-    - cron: "0 13 * * *"   # 13:00 UTC = 6:00 pm Pakistan time
-    - cron: "17 14 * * *"  # backups, in case GitHub skips or a run fails;
-    - cron: "17 16 * * *"  # they do nothing once the day's Reel is posted
+    # GitHub often starts scheduled runs hours late, so begin early and wait until
+    # 13:00 UTC (6:00 pm Pakistan time). Later runs do nothing once the day's Reel is posted.
+    - cron: "17 7 * * *"
+    - cron: "17 9 * * *"
+    - cron: "17 11 * * *"
+    - cron: "17 13 * * *"
+    - cron: "17 16 * * *"
   workflow_dispatch:
     inputs:
       post:
@@ -24,7 +28,7 @@ concurrency: daily-reel
 jobs:
   reel:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,7 +58,15 @@ jobs:
           base=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
           curl -fsSL --retry 3 -o models/kokoro-v1.0.onnx $base/kokoro-v1.0.onnx
           curl -fsSL --retry 3 -o models/voices-v1.0.bin $base/voices-v1.0.bin
+      - name: Wait for posting time
+        if: github.event_name == 'schedule'
+        run: |
+          wait=$(( $(date -u -d "today 13:00" +%s) - $(date -u +%s) ))
+          if [ "$wait" -gt 21000 ]; then echo "Started far too late or early; leaving it to the next run."; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
+          if [ "$wait" -gt 0 ]; then echo "Waiting $wait seconds"; sleep "$wait"; fi
+          git pull -q origin main     # pick up anything posted while waiting
       - name: Make the video (and post it when allowed)
+        if: env.SKIP != '1'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
