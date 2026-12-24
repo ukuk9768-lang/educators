@@ -17,7 +17,10 @@ class Pen:
         return [v * SS for v in box]
 
     def rr(self, box, r, fill, outline=INK, width=8):
-        self.d.rounded_rectangle(self._b(box), r * SS, fill=fill, outline=outline, width=int(width * SS))
+        x0, y0, x1, y1 = (round(v) for v in self._b(box))
+        # Pillow fails when the corners meet in a very small shape, so keep the radius just under half
+        radius = max(0, min(int(r * SS), (min(x1 - x0, y1 - y0) - 2) // 2))
+        self.d.rounded_rectangle((x0, y0, x1, y1), radius, fill=fill, outline=outline, width=int(width * SS))
 
     def oval(self, box, fill, outline=INK, width=8):
         self.d.ellipse(self._b(box), fill=fill, outline=outline, width=int(width * SS) if outline else 0)
