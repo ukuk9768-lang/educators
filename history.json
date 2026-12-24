@@ -22,5 +22,13 @@
    "Bndrwe/bob",
    "nexu-io/opentv"
   ]
+ },
+ {
+  "date": "2026-12-24",
+  "repos": [
+   "Taichu-AI/ZDTaichu5.1-4B",
+   "PycKamil/skyfall",
+   "TiElixir/blender-anything"
+  ]
  }
 ]

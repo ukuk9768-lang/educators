@@ -2,6 +2,12 @@
 
 Projects shown in the Reels. Check a project before you run it.
 
+## 2026-12-24
+
+- [Taichu-AI/ZDTaichu5.1-4B](https://github.com/Taichu-AI/ZDTaichu5.1-4B)
+- [PycKamil/skyfall](https://github.com/PycKamil/skyfall)
+- [TiElixir/blender-anything](https://github.com/TiElixir/blender-anything)
+
 ## 2026-12-23
 
 - [GuangYiDing/OPPO-Pad-Mini-macOS-Release](https://github.com/GuangYiDing/OPPO-Pad-Mini-macOS-Release)
