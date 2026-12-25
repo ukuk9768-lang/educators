@@ -1,5 +1,5 @@
 """Voice (Kokoro), music and sound effects, mixed into one stereo track."""
-import math, os, subprocess, wave
+import math, os, wave
 from pathlib import Path
 
 import numpy as np
@@ -39,11 +39,12 @@ def add(track, at, sound, pan=0.0, gain=1.0):
     track[i:i + len(sound), 1] += sound * min(1, 1 + pan)
 
 
-def music(seconds):
+def music(seconds, bpm=100, key=0):
     """An upbeat loop written here note by note, so there are no music rights to worry about."""
-    bpm, rng = 112, np.random.default_rng(3)
+    rng = np.random.default_rng(3)
     beat = 60 / bpm
     chords = [(57, 60, 64, 67), (53, 57, 60, 64), (48, 52, 55, 59), (55, 59, 62, 64)]
+    chords = [tuple(m + key for m in chord) for chord in chords]
     tr = np.zeros((int((seconds + 2) * RATE), 2), np.float32)
     t = tone(1, 0.35) / (2 * np.pi)
     kick = np.sin(2 * np.pi * (48 * t + 3.2 * (1 - np.exp(-t * 28)))) * np.exp(-t * 11)
@@ -132,16 +133,7 @@ def beep():
     return np.concatenate(notes)
 
 
-def backing(seconds):
-    """music.mp3 from the repository if there is one (use only music you may use), else the built-in beat."""
-    if not Path("music.mp3").exists():
-        return music(seconds)
-    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-stream_loop", "-1", "-i", "music.mp3", "-t", str(seconds),
-                          "-f", "f32le", "-ac", "2", "-ar", str(RATE), "-"], capture_output=True, check=True).stdout
-    return np.frombuffer(raw, np.float32).reshape(-1, 2).copy()
-
-
-def mix(voices, starts, effects, total, out, clean_out):
+def mix(voices, starts, effects, total, out, bpm=100, key=0):
     """voices/starts: narration and when each begins. effects: (time, name, gain)."""
     n = int(total * RATE)
     voice = np.zeros(n, np.float32)
@@ -153,17 +145,14 @@ def mix(voices, starts, effects, total, out, clean_out):
     level = np.array([np.abs(voice[i:i + hop]).max() for i in range(0, n, hop)])
     talking = np.convolve((level > 0.04).astype(float), np.ones(30) / 30, "same")
     duck = np.repeat(0.80 - 0.44 * np.clip(talking * 1.6, 0, 1), hop)[:n]
-    track = backing(total)[:n] * duck[:, None]
+    track = music(total, bpm, key)[:n] * duck[:, None]
     track += voice[:, None]
-    bare = np.repeat(voice[:, None], 2, axis=1)                 # voice and effects only
     bank = {"whoosh": whoosh(), "pop": pop(), "sparkle": sparkle(), "boom": boom(), "riser": riser(), "typing": typing(), "beep": beep()}
     for at, name, gain in effects:
         add(track, at, bank[name], 0, gain)
-        add(bare, at, bank[name], 0, gain)
     fade = int(0.8 * RATE)
-    for data, path in ((track, out), (bare, clean_out)):
-        data[-fade:] *= np.linspace(1, 0, fade)[:, None]
-        with wave.open(str(path), "wb") as w:                  # tanh: soft limit, no harsh clipping
-            w.setnchannels(2); w.setsampwidth(2); w.setframerate(RATE)
-            w.writeframes((np.tanh(data) * 32767).astype(np.int16).tobytes())
+    track[-fade:] *= np.linspace(1, 0, fade)[:, None]
+    with wave.open(str(out), "wb") as w:                       # tanh: soft limit, no harsh clipping
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(RATE)
+        w.writeframes((np.tanh(track) * 32767).astype(np.int16).tobytes())
     return voice

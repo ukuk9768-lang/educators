@@ -32,5 +32,4 @@ To stop it, add a variable `AUTO_POST` = `false` (**Variables** tab).
 
 ## Good to know
 - It reads GitHub descriptions as written by each project. It filters obvious risky words and unlicensed repos, but cannot verify claims. Check your page now and then.
-- Music is optional: upload a royalty-free `music.mp3` to the repository.
 - If a run fails, GitHub emails you. An expired or revoked token is a likely cause.

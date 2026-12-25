@@ -1,5 +1,5 @@
 """Daily dev Reel: find repos, narrate, animate, post. Run with --post to publish."""
-import argparse, base64, datetime as dt, functools, io, json, math, os, random, re, subprocess, time
+import argparse, datetime as dt, functools, io, json, math, os, random, re, subprocess, time
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import host
 import sound
+import styles
 
 W, H, FPS = 1080, 1920, 30
 API = "https://graph.facebook.com/" + os.getenv("GRAPH_VERSION", "v25.0")
@@ -66,18 +67,48 @@ def find_repos(seen, count=3):
     return picked
 
 
-def build_scenes(repos, tip):
-    many = f"{len(repos)} new GitHub repo" + ("s" if len(repos) != 1 else "")
-    scenes = [{"title": many, "body": "You should see these",
-               "say": f"Stop scrolling. {many} you should see."}]
-    for i, r in enumerate(repos, 1):
+OUTRO = {"kind": "outro", "title": "Comment LINK", "body": "Follow " + HANDLE + " to get the links",
+         "say": "Want the links? Follow, then comment LINK, and check your messages."}
+FORMATS = ["countdown", "news", "quiz", "tip-first"]
+VOICES = ["am_puck", "af_heart", "am_michael"]
+
+
+def build_scenes(repos, tip, form):
+    """Each format opens, orders and talks about the projects in its own way."""
+    n = len(repos)
+    many = f"{n} new GitHub repo" + ("s" if n != 1 else "")
+    order = list(reversed(repos)) if form == "countdown" else list(repos)
+    scenes = []
+    for i, r in enumerate(order):
         spoken = re.sub(r"[-_]", " ", r["name"])
-        scenes.append({"title": r["name"], "body": r["desc"], "rank": i, "stars": r["stars"], "lang": r["lang"],
-                       "say": f"Number {i}. {spoken}. In their words: {clean(r['desc'], 80).rstrip('.')}."})
-    scenes.append({"title": tip[0], "body": tip[1], "label": "DEV TIP", "say": "Today's tip. " + tip[1]})
-    scenes.append({"title": "Comment LINK", "body": "Follow " + HANDLE + " to get the links",
-                   "say": "Want the links? Follow, then comment LINK, and check your messages."})
-    return scenes
+        about = clean(r["desc"], 80).rstrip(".")
+        if form == "countdown":
+            badge, say = f"#{n - i}", f"Number {n - i}. {spoken}. {about}."
+        elif form == "news":
+            lead = "First story." if i == 0 else "And finally." if i == n - 1 else "Next up."
+            badge, say = f"NEWS {i + 1}", f"{lead} {spoken} has arrived. The makers describe it like this: {about}."
+        elif form == "quiz":
+            letter = "ABC"[i]
+            badge, say = letter, f"Option {letter}: {spoken}. {about}."
+        else:
+            lead = "First up," if i == 0 else "Last one," if i == n - 1 else "Then there is"
+            badge, say = f"{i + 1}/{n}", f"{lead} {spoken}. {about}."
+        scenes.append({"kind": "repo", "repo": r, "title": r["name"], "body": r["desc"], "rank": i + 1,
+                       "badge": badge, "stars": r["stars"], "lang": r["lang"], "say": say})
+    tip_scene = {"kind": "tip", "title": tip[0], "body": tip[1], "label": "DEV TIP", "say": "Today's tip. " + tip[1]}
+    outro = dict(OUTRO)
+    if form == "countdown":
+        hook = {"kind": "hook", "title": "Top new repos", "say": f"Stop scrolling. {many}, counting down."}
+    elif form == "news":
+        hook = {"kind": "hook", "title": "Developer news", "say": f"This is your developer news. {many} today."}
+    elif form == "quiz":
+        hook = {"kind": "hook", "title": "Which would you try?",
+                "say": f"Quick question. Which of these {many} would you try first?"}
+        outro.update(title="Your pick?", say="So, which one is it? Comment your pick, or LINK, to get the links.")
+    else:
+        tip_scene["say"] = "Here is a trick to save you time. " + tip[1]
+        return [tip_scene] + scenes + [outro]
+    return [hook] + scenes + [tip_scene, outro]
 
 
 @functools.lru_cache(maxsize=None)
@@ -175,20 +206,16 @@ def window(lines, t, height):
     return img
 
 
-ACCENTS = [(88, 166, 255), (188, 130, 255), (63, 210, 120), (255, 166, 77), (255, 110, 150), (80, 220, 220)]
-
-
 @functools.lru_cache(maxsize=None)
 def sky(i):
     """Night-to-dawn gradient with a moon, one mood per scene."""
     top, bottom = [((14, 16, 48), (70, 40, 120)), ((8, 30, 60), (20, 110, 130)), ((40, 14, 62), (150, 50, 110)),
                    ((10, 24, 52), (60, 80, 170)), ((46, 22, 40), (190, 90, 70)), ((16, 16, 52), (100, 50, 150))][i % 6]
-    k = np.linspace(0, 1, H)[:, None, None]
-    grad = (np.array(top) * (1 - k) + np.array(bottom) * k).astype(np.uint8)
-    img = Image.fromarray(np.repeat(grad, W, axis=1), "RGB")
+    img = styles.gradient(top, bottom).copy()
     glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ImageDraw.Draw(glow).ellipse((760, 1060, 1010, 1310), fill=(255, 240, 200, 90))
-    img.paste(glow.filter(ImageFilter.GaussianBlur(40)), (0, 0), glow.filter(ImageFilter.GaussianBlur(40)))
+    glow = glow.filter(ImageFilter.GaussianBlur(40))
+    img.paste(glow, (0, 0), glow)
     ImageDraw.Draw(img).ellipse((820, 1120, 950, 1250), fill=(255, 244, 214))
     return img
 
@@ -237,8 +264,8 @@ def backdrop(i, T, accent):
     return img
 
 
-def outlined(d, xy, text, f, fill, stroke=7, anchor=None):
-    d.text(xy, text, font=f, fill=fill, stroke_width=stroke, stroke_fill=(16, 16, 36), anchor=anchor)
+def outlined(d, xy, text, f, fill, stroke=7, anchor=None, edge=(16, 16, 36)):
+    d.text(xy, text, font=f, fill=fill, stroke_width=stroke, stroke_fill=edge, anchor=anchor)
 
 
 def star_shape(d, x, y, r, angle, fill):
@@ -314,7 +341,7 @@ def chunks(say):
     return out + ([cur] if cur else [])
 
 
-def captions(d, say, t, speech, accent):
+def captions(d, say, t, speech, style, accent):
     groups = chunks(say)
     weight = lambda w: len(w) + 2 + (6 if w[-1] in ".!?:," else 0)
     total = sum(weight(w) for g in groups for w in g)
@@ -333,10 +360,10 @@ def captions(d, say, t, speech, accent):
         yy = 935 + y - (10 if active else 0) + (1 - pop) * 120
         if active:
             d.rounded_rectangle((x - 14, yy - 8, x + width + 14, yy + f.size + 18), 20, fill=accent)
-        outlined(d, (x, yy), word, f, (16, 16, 36) if active else (255, 255, 255), 0 if active else 8)
+        outlined(d, (x, yy), word, f, (16, 16, 36) if active else style["ink"], 0 if active else 8, edge=style["edge"])
 
 
-def draw_scene(scene, visual, i, last, t, mouth, accent):
+def draw_scene(scene, visual, i, last, t, mouth, style, accent):
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     picture, code = visual
@@ -353,14 +380,14 @@ def draw_scene(scene, visual, i, last, t, mouth, accent):
         text = f"\u2605 {count:,}" + (f"   {scene['lang']}" if scene["lang"] else "")
         pill(d, W / 2, 728 + int(50 * (1 - back((t - 0.9) / 0.5))), text, font(42), (28, 34, 60, 255), (255, 214, 90))
 
-    title = f"#{scene['rank']}  {scene['title']}" if "rank" in scene else scene["title"]
+    title = f"{scene['badge']}  {scene['title']}" if "badge" in scene else scene["title"]
     words, f, _ = layout(title, 80, True, 960, 1)
     for n, (word, x, y, _) in enumerate(words):
         k = back((t - 0.1 - n * 0.09) / 0.4) if t > 0.1 + n * 0.09 else 0
         if k:
-            outlined(d, (x, 805 + y + (1 - k) * 70), word, f, (255, 255, 255), 9)
+            outlined(d, (x, 805 + y + (1 - k) * 70), word, f, style["ink"], 9, edge=style["edge"])
 
-    captions(d, scene["say"], t - 0.3, speech, accent)
+    captions(d, scene["say"], t - 0.3, speech, style, accent)
     props(layer, d, scene, i, last, t, accent)
 
     # the host: chooses a gesture for the moment
@@ -381,23 +408,53 @@ def draw_scene(scene, visual, i, last, t, mouth, accent):
         jump = math.sin(math.pi * (t - at) / 0.7) * 110
     size = 0.86                                          # leaves room for the captions above
     wide, tall = int(host.CW * size), int(host.CH * size)
-    x = (W - wide) / 2
+    side = style["host"]
+    x = {"left": 30, "center": (W - wide) / 2, "right": W - wide - 30}[side]
+    hover = 45 + 30 * math.sin(t * 2) if style["floating"] else 0
     if walking:
         x = -wide + (x + wide) * ease(t / 1.3)
     shadow = 130 - jump * 0.4
-    d.ellipse((x + wide / 2 - shadow, 1750, x + wide / 2 + shadow, 1790), fill=(0, 0, 0, 110))
+    if not style["floating"]:
+        d.ellipse((x + wide / 2 - shadow, 1750, x + wide / 2 + shadow, 1790), fill=(0, 0, 0, 110))
     bot_img = host.robot(t, gesture, previous, ease((t - at) / 0.3), mouth, accent,
                          walking=walking, look=0.6 * math.sin(t * 0.9), happy=gesture == "cheer")
     bot_img = bot_img.resize((wide, tall), Image.LANCZOS)
-    layer.alpha_composite(bot_img, (max(int(x), 0), int(1778 - 760 * size - jump)), (max(int(-x), 0), 0))
+    layer.alpha_composite(bot_img, (max(int(x), 0), int(1778 - 760 * size - jump - hover)), (max(int(-x), 0), 0))
     buddy = host.drone(t, accent)
-    bx = 110 + 45 * math.sin(t * 1.3 + i)
+    bx = (110 if side != "left" else 960) + 45 * math.sin(t * 1.3 + i)
     by = 1360 + 60 * math.sin(t * 2.1)
     layer.alpha_composite(buddy, (int(bx - 60), int(by)))
     return layer
 
 
-def render(scenes, out, visuals):
+def move(frame, previous, kind, i, t, dur, accent):
+    """How one scene gives way to the next, different in each style."""
+    z = 1 + 0.025 * (t / dur) + (0.10 if kind == "flash" else 0.35 if kind == "zoom" else 0) * (1 - ease(t / 0.45))
+    cw, ch = W / z, H / z
+    frame = frame.resize((W, H), Image.BILINEAR, box=((W - cw) / 2, (H - ch) / 2, (W + cw) / 2, (H + ch) / 2))
+    if not i or previous is None:
+        return frame
+    if kind == "flash" and t < 0.12:
+        frame = Image.blend(frame, Image.new("RGB", (W, H), (255, 255, 255)), 0.55 * (1 - t / 0.12))
+    elif kind == "glitch" and t < 0.3:
+        rng = random.Random(int(t * FPS) + i)
+        for _ in range(14):
+            y, h = rng.randrange(0, H - 90), rng.randrange(20, 90)
+            frame.paste(frame.crop((0, y, W, y + h)), (int(rng.randint(-160, 160) * (1 - t / 0.3)), y))
+    elif kind == "slide" and t < 0.4:
+        out = previous.copy()
+        out.paste(frame, (0, int(H * (1 - ease(t / 0.4)))))
+        return out
+    elif kind == "wipe" and t < 0.4:
+        x = int(W * ease(t / 0.4))
+        out = previous.copy()
+        out.paste(frame.crop((0, 0, x, H)), (0, 0))
+        ImageDraw.Draw(out).rectangle((x - 30, 0, x, H), fill=accent)
+        return out
+    return frame
+
+
+def render(scenes, out, visuals, style):
     voices, starts, effects, total = [], [], [], 0.0
     for i, scene in enumerate(scenes):
         v = sound.speak(scene["say"])
@@ -411,7 +468,7 @@ def render(scenes, out, visuals):
         if "rank" in scene:
             effects.append((total + 1.0, "sparkle", 0.22))
         total += scene["dur"]
-    voice = sound.mix(voices, starts, effects, total, OUT / "audio.wav", OUT / "clean.wav")
+    voice = sound.mix(voices, starts, effects, total, OUT / "audio.wav", style["bpm"], style["key"])
     hop = sound.RATE // FPS
     loud = np.array([np.sqrt(np.mean(voice[n:n + hop] ** 2)) for n in range(0, len(voice), hop)])
     loud = np.clip(loud / max(np.percentile(loud, 95), 1e-6), 0, 1)
@@ -422,50 +479,51 @@ def render(scenes, out, visuals):
            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
            "-movflags", "+faststart", "-shortest", str(out)]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    count, frame_no, done = len(scenes), 0, 0.0
+    count, frame_no, done, last_frame = len(scenes), 0, 0.0, None
     for i, (scene, visual) in enumerate(zip(scenes, visuals)):
-        accent, dur = ACCENTS[i % len(ACCENTS)], scene["dur"]
+        accent, dur = style["accents"][i % len(style["accents"])], scene["dur"]
+        previous = last_frame
         for n in range(round(dur * FPS)):
             t = n / FPS
-            frame = backdrop(i, done + t, accent)
+            frame = (style["back"] or backdrop)(i, done + t, accent)
             mouth = float(loud[min(frame_no, len(loud) - 1)])
-            layer = draw_scene(scene, visual, i, count - 1, t, mouth, accent)
+            layer = draw_scene(scene, visual, i, count - 1, t, mouth, style, accent)
             frame.paste(layer, (0, 0), layer)
-            z = 1 + 0.10 * (1 - ease(t / 0.45)) + 0.025 * (t / dur)      # punch in, then drift
-            cw, ch = W / z, H / z
-            frame = frame.resize((W, H), Image.BILINEAR, box=((W - cw) / 2, (H - ch) / 2, (W + cw) / 2, (H + ch) / 2))
-            if i and t < 0.12:
-                frame = Image.blend(frame, Image.new("RGB", (W, H), (255, 255, 255)), 0.55 * (1 - t / 0.12))
+            if style["front"]:
+                style["front"](frame, done + t, accent)
+            frame = move(frame, previous, style["transition"], i, t, dur, accent)
+            last_frame = frame.copy()
             d = ImageDraw.Draw(frame)
             seg = (W - 100 - 10 * (count - 1)) / count
             for s in range(count):
                 x = 50 + s * (seg + 10)
-                d.rounded_rectangle((x, 150, x + seg, 162), 6, fill=(90, 96, 130))
+                d.rounded_rectangle((x, 150, x + seg, 162), 6, fill=(130, 136, 165))
                 part = 1 if s < i else (t / dur if s == i else 0)
                 if part * seg > 12:
                     d.rounded_rectangle((x, 150, x + seg * part, 162), 6, fill=accent)
-            d.text((W / 2, 215), HANDLE, font=font(34), fill=(215, 220, 240), anchor="mm")
+            d.text((W / 2, 197), HANDLE, font=font(34), fill=style["ink"], anchor="mm")
             proc.stdin.write(frame.tobytes())
             frame_no += 1
         done += dur
     proc.stdin.close()
     if proc.wait():
         raise RuntimeError("ffmpeg failed")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(out), "-i", str(OUT / "clean.wav"),
-                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
-                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", "-shortest",
-                    str(out.with_name("reel_voice.mp4"))], check=True)
 
 
-def build_visuals(repos, tip):
-    visuals = [(None, ["$ gh search repos --sort stars", "searching new projects...", f"found {len(repos)} to show you"])]
-    for r in repos:
-        picture = preview_image(r["full"])
-        owner, name = r["full"].split("/", 1)
-        code = [f"$ gh repo view {owner}/", f"    {name[:36]}", f"stars: {r['stars']:,}"]
-        visuals.append((picture, code))
-    visuals.append((None, ["# tip of the day", f"$ {tip[0]}"[:40], "saved to your toolbox"]))
-    visuals.append((None, ["> add a comment...", "> LINK", "links sent to your DMs!"]))
+def build_visuals(scenes):
+    visuals = []
+    for scene in scenes:
+        if scene["kind"] == "hook":
+            visuals.append((None, ["$ gh search repos --sort stars", "searching new projects...", "found some to show you"]))
+        elif scene["kind"] == "repo":
+            r = scene["repo"]
+            owner, name = r["full"].split("/", 1)
+            code = [f"$ gh repo view {owner}/", f"    {name[:36]}", f"stars: {r['stars']:,}"]
+            visuals.append((preview_image(r["full"]), code))
+        elif scene["kind"] == "tip":
+            visuals.append((None, ["# tip of the day", f"$ {scene['title']}"[:40], "saved to your toolbox"]))
+        else:
+            visuals.append((None, ["> add a comment...", "> LINK", "links sent to your DMs!"]))
     return visuals
 
 
@@ -476,63 +534,18 @@ def check(response):
     return body
 
 
-def trending_track():
-    """One of Instagram's trending music tracks, or None. Changes from day to day."""
-    try:
-        found = []
-        for query in ("technology", "electronic", "synthwave"):      # tech-style music, not film songs
-            found = check(requests.get(f"{API}/ig_audio", timeout=30,
-                                       headers={"Authorization": f"Bearer {os.environ['IG_TOKEN']}"},
-                                       params={"audio_type": "music", "search_query": query,
-                                               "user_id": os.environ["IG_USER_ID"]}))["audio"]
-            found = [a for a in found if not BLOCK.search(f"{a.get('title', '')} {a.get('display_artist', '')}")][:5]
-            if found:
-                break
-        track = found[dt.date.today().toordinal() % len(found)]
-        print(f"Trending track: {track.get('title')} - {track.get('display_artist')}")
-        return track
-    except Exception as e:
-        print("No trending track available:", e)
-        return None
-
-
-def public_url(video):
-    """A public address for the video, on a 'media' branch that only ever holds the latest one."""
-    repo, auth = os.environ["GITHUB_REPOSITORY"], {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"]}
-    git = f"https://api.github.com/repos/{repo}/git"
-
-    def send(method, path, body):
-        r = requests.request(method, f"{git}/{path}", headers=auth, json=body, timeout=300)
-        r.raise_for_status()
-        return r.json()
-
-    blob = send("POST", "blobs", {"content": base64.b64encode(video.read_bytes()).decode(), "encoding": "base64"})
-    tree = send("POST", "trees", {"tree": [{"path": "reel.mp4", "mode": "100644", "type": "blob", "sha": blob["sha"]}]})
-    commit = send("POST", "commits", {"message": "Latest Reel", "tree": tree["sha"], "parents": []})["sha"]
-    if requests.get(f"{git}/ref/heads/media", headers=auth, timeout=30).ok:
-        send("PATCH", "refs/heads/media", {"sha": commit, "force": True})
-    else:
-        send("POST", "refs", {"ref": "refs/heads/media", "sha": commit})
-    return f"https://raw.githubusercontent.com/{repo}/{commit}/reel.mp4"
-
-
-def upload(video, caption, track=None):
+def upload(video, caption):
     """Sends the video to Instagram and waits until it is ready. Nothing is public yet."""
     user, token = os.environ["IG_USER_ID"], os.environ["IG_TOKEN"]
     auth = {"Authorization": f"Bearer {token}"}
     data = {"media_type": "REELS", "upload_type": "resumable", "caption": caption,
-            "thumb_offset": 1800}                                    # cover picture: the hook, fully shown
-    if track:                                                        # music stays quiet under the voice
-        data["audio_configuration"] = json.dumps({"audio_id": track["audio_id"], "audio_volume": 35,
-                                                  "video_volume": 100})
-        del data["upload_type"]                                      # music needs Instagram to fetch the file itself
-        data["video_url"] = public_url(video)
+            "thumb_offset": 1800,                                    # cover picture: the hook, fully shown
+            "is_ai_generated": "true"}                               # Instagram's own label for the AI voice
     box = check(requests.post(f"{API}/{user}/media", headers=auth, timeout=60, data=data))
-    if not track:
-        size = video.stat().st_size
-        with video.open("rb") as fh:
-            check(requests.post(box["uri"], data=fh, timeout=600,
-                                headers={"Authorization": f"OAuth {token}", "offset": "0", "file_size": str(size)}))
+    size = video.stat().st_size
+    with video.open("rb") as fh:
+        check(requests.post(box["uri"], data=fh, timeout=600,
+                            headers={"Authorization": f"OAuth {token}", "offset": "0", "file_size": str(size)}))
     for _ in range(60):
         status = check(requests.get(f"{API}/{box['id']}", headers=auth, timeout=30,
                                     params={"fields": "status_code,status"}))
@@ -546,22 +559,9 @@ def upload(video, caption, track=None):
     return box["id"]
 
 
-def prepare(video, caption):
-    """Uploads with trending music if Instagram allows it, otherwise with the built-in beat."""
-    track = trending_track() if os.getenv("TRENDING") == "1" else None
-    if track:
-        try:
-            box = upload(video.with_name("reel_voice.mp4"), caption, track)
-            print("Trending music attached.")
-            return box
-        except Exception as e:
-            print("Trending music was refused, using the built-in beat:", e)
-    return upload(video, caption)
-
-
 def publish(video, caption):
     user, auth = os.environ["IG_USER_ID"], {"Authorization": f"Bearer {os.environ['IG_TOKEN']}"}
-    box = prepare(video, caption)
+    box = upload(video, caption)
     return check(requests.post(f"{API}/{user}/media_publish", headers=auth, timeout=60,
                                data={"creation_id": box}))["id"]
 
@@ -575,17 +575,6 @@ def write_links(history):
     for day, names in days.items():
         lines += ["", f"## {day}", ""] + [f"- [{name}](https://github.com/{name})" for name in names]
     LINKS.write_text("\n".join(lines) + "\n")
-
-
-def hashtags(repos):
-    """Instagram allows five. Three fixed ones, then the languages in today's video."""
-    known = {"Python": "#python", "JavaScript": "#javascript", "TypeScript": "#typescript", "Rust": "#rust",
-             "Go": "#golang", "Java": "#java", "C++": "#cpp", "Swift": "#swift", "Kotlin": "#kotlin"}
-    tags = ["#github", "#coding", "#developers"]
-    for tag in [known.get(r["lang"]) for r in repos] + ["#opensource", "#programming"]:
-        if tag and tag not in tags and len(tags) < 5:
-            tags.append(tag)
-    return " ".join(tags)
 
 
 def main():
@@ -603,16 +592,23 @@ def main():
     if not repos:
         print("No suitable new repos today. Nothing posted.")
         return
-    tip = TIPS[dt.date.today().toordinal() % len(TIPS)]
-    scenes = build_scenes(repos, tip)
+    day = dt.date.today().toordinal() + int(os.getenv("DAY_SHIFT", "0"))     # picks today's look
+    tip = TIPS[day % len(TIPS)]
+    style, form = styles.STYLES[day % len(styles.STYLES)], FORMATS[day % len(FORMATS)]
+    sound.VOICE = VOICES[day % len(VOICES)]
+    print(f"Style: {style['name']}, format: {form}, voice: {sound.VOICE}")
+    scenes = build_scenes(repos, tip, form)
     video = OUT / "reel.mp4"
-    render(scenes, video, build_visuals(repos, tip))
+    render(scenes, video, build_visuals(scenes), style)
     durations = [sc["dur"] for sc in scenes]
-    names = "\n".join(f"{n}. {r['name']}" for n, r in enumerate(repos, 1))
-    caption = (f"{len(repos)} new GitHub repos developers should see 👀\n\n{names}\n\n"
-               "💬 Follow and comment LINK to get the links in your DMs.\n"
-               "📌 Save this for later.\n\nCheck a project before you run it. Narrated by an AI voice.\n\n"
-               + hashtags(repos))
+    names = "\n".join(f"{n}. {r['name']}" for n, r in enumerate((sc["repo"] for sc in scenes if sc["kind"] == "repo"), 1))
+    opening = {"countdown": f"Counting down {len(repos)} new GitHub repos \U0001F447",
+               "news": "Today's developer news from GitHub \U0001F5DE\uFE0F",
+               "quiz": "Which one would you try first? \U0001F914",
+               "tip-first": f"A quick dev tip, plus {len(repos)} new repos \U0001F4A1"}[form]
+    caption = (f"{opening}\n\n{names}\n\n"
+               "\U0001F4AC Follow and comment LINK to get the links in your DMs.\n"
+               "\U0001F4CC Save this for later.\n\nCheck a project before you run it.")
     (OUT / "caption.txt").write_text(caption)
     print(f"Made {video} ({sum(durations):.1f}s)\n{caption}")
     if args.post:
@@ -622,7 +618,7 @@ def main():
         write_links(history[-200:])
         print("Posted:", media_id)
     elif os.getenv("IG_TOKEN") and os.getenv("IG_USER_ID"):
-        prepare(video, caption)                       # test run: upload and check, but never publish
+        upload(video, caption)                        # test run: upload and check, but never publish
         print("Test only. Nothing was published.")
 
 
