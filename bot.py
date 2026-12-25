@@ -160,7 +160,6 @@ TOPICS = {
 OUTRO = {"kind": "outro", "title": "Comment LINK", "body": "Follow " + HANDLE + " to get the links",
          "say": "Want the links? Follow, then comment LINK, and check your messages."}
 FORMATS = ["countdown", "news", "quiz", "tip-first"]
-VOICES = ["am_puck", "af_heart", "am_michael"]
 
 
 def build_scenes(items, tip, form, topic):
@@ -696,6 +695,22 @@ def write_links(history):
     LINKS.write_text("\n".join(lines) + "\n")
 
 
+def token_life():
+    """Says in the log how long the Instagram key still works. Never prints the key."""
+    token = os.getenv("IG_TOKEN")
+    if not token:
+        return
+    try:
+        data = requests.get(f"{API}/debug_token", timeout=30, params={"input_token": token},
+                            headers={"Authorization": f"Bearer {token}"}).json()["data"]
+        for label, field in (("key", "expires_at"), ("data access", "data_access_expires_at")):
+            stamp = data.get(field)
+            print(f"Instagram {label} expires:", dt.date.fromtimestamp(stamp) if stamp else
+                  "never" if stamp == 0 else "not reported")
+    except Exception as e:
+        print("Could not check the Instagram key:", type(e).__name__)
+
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--post", action="store_true", help="publish to Instagram")
@@ -723,8 +738,8 @@ def main():
     tip = TIPS[day % len(TIPS)]
     style = styles.STYLES[day % len(styles.STYLES)]
     form = FORMATS[(day + day // 4) % len(FORMATS)]
-    sound.VOICE = VOICES[day % len(VOICES)]
     print(f"Topic: {topic}, style: {style['name']}, format: {form}, voice: {sound.VOICE}")
+    token_life()
     scenes = build_scenes(items, tip, form, topic)
     video = OUT / "reel.mp4"
     render(scenes, video, build_visuals(scenes), style)
