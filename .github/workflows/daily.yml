@@ -14,6 +14,10 @@ on:
         description: "Publish to Instagram"
         type: boolean
         default: false
+      topic:
+        description: "Force a topic: repos, models, tools or tricks (empty: today's turn)"
+        type: string
+        default: ""
       again:
         description: "Post even if one already went out today"
         type: boolean
@@ -67,6 +71,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          TOPIC: ${{ inputs.topic }}
           AGAIN: ${{ inputs.again == true && '--again' || '' }}
           SHOULD_POST: ${{ (github.event_name == 'schedule' && vars.AUTO_POST != 'false') || inputs.post == true }}
         run: |

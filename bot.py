@@ -16,7 +16,7 @@ HANDLE = "@educators_.files"
 OUT, HISTORY, LINKS = Path("out"), Path("history.json"), Path("LINKS.md")
 FONT_DIR = Path("/usr/share/fonts/truetype/dejavu")
 BLOCK = re.compile(r"hack|crack|cheat|exploit|bypass|jailbreak|pentest|stealer|keygen|airdrop|"
-                   r"crypto|wallet|casino|betting|porn|nsfw|nude|uncensor|free[- ]?download|activator", re.I)
+                   r"crypto|wallet|casino|betting|porn|nsfw|nude|uncensor|abliterat|heretic|roleplay|free[- ]?download|activator", re.I)
 TIPS = [
     ("git switch", "Use git switch to change branches. It is clearer than git checkout."),
     ("git stash", "Use git stash to set unfinished work aside, then git stash pop to get it back."),
@@ -30,6 +30,24 @@ TIPS = [
     ("CSS clamp", "Use the CSS clamp function for font sizes that scale between two limits."),
     ("HTTP status 429", "Status 429 means too many requests. Wait, then retry with a longer delay."),
     ("Environment variables", "Keep API keys in environment variables, never in your code."),
+    ("git restore", "Use git restore with a file name to throw away changes in just that file."),
+    ("git reflog", "Lost a commit? git reflog shows where your branch has been, so you can get it back."),
+    ("git add -p", "Use git add dash p to commit only the parts of a file you choose."),
+    ("Reverse search", "In a terminal, press control R to search the commands you ran before."),
+    ("cd -", "In a terminal, c d followed by a dash jumps back to your previous folder."),
+    ("Python zip", "In Python, use zip to loop over two lists side by side."),
+    ("Python Counter", "Python's Counter, from collections, counts the items in a list in one line."),
+    ("python -m venv", "Make a virtual environment for each Python project, so packages do not clash."),
+    ("breakpoint()", "In Python, call breakpoint to pause your program and look around."),
+    ("Destructuring", "In JavaScript, destructuring pulls several values out of an object in one line."),
+    ("Nullish coalescing", "In JavaScript, two question marks give a default only for null or undefined."),
+    ("Promise.all", "Use Promise all to run independent requests at the same time, not one by one."),
+    ("CSS grid center", "To center anything in CSS, set display grid and place items center."),
+    ("aspect-ratio", "The CSS aspect ratio property keeps a box in shape at any width."),
+    ("SQL EXPLAIN", "Put EXPLAIN before a slow SQL query to see how the database runs it."),
+    ("Database index", "Add an index to a column you search often, and reads can get much faster."),
+    ("Parameterized queries", "Use parameterized queries so user input can never change your SQL."),
+    ("HTTP caching", "Set cache headers so browsers do not download the same file twice."),
 ]
 
 
@@ -46,25 +64,97 @@ def load_history():
     return json.loads(HISTORY.read_text()) if HISTORY.exists() else []
 
 
-def find_repos(seen, count=3):
-    since = (dt.date.today() - dt.timedelta(days=10)).isoformat()
+def github_search(query):
     headers = {"Accept": "application/vnd.github+json"}
     if os.getenv("GITHUB_TOKEN"):
         headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
     r = requests.get("https://api.github.com/search/repositories", headers=headers, timeout=30,
-                     params={"q": f"created:>{since} stars:>100", "sort": "stars", "per_page": 100})
+                     params={"q": query, "sort": "stars", "per_page": 100})
     r.raise_for_status()
+    return r.json()["items"]
+
+
+def pick(found, seen, count):
     picked = []
-    for repo in r.json()["items"]:
+    for repo in found:
         desc = clean(repo.get("description"))
         blob = " ".join([repo["full_name"], repo.get("description") or "", " ".join(repo.get("topics", []))])
-        if repo["full_name"] in seen or len(desc) < 25 or not repo.get("license") or BLOCK.search(blob):
+        if (repo["full_name"] in seen or len(desc) < 25 or not repo.get("license") or BLOCK.search(blob)
+                or any(p["full"] == repo["full_name"] for p in picked)):
             continue
         picked.append({"full": repo["full_name"], "name": repo["name"], "desc": desc,
-                       "stars": repo["stargazers_count"], "lang": repo.get("language") or ""})
+                       "count": repo["stargazers_count"], "extra": repo.get("language") or "", "icon": "\u2605",
+                       "url": "https://github.com/" + repo["full_name"],
+                       "picture": "https://opengraph.githubassets.com/1/" + repo["full_name"]})
         if len(picked) == count:
             break
     return picked
+
+
+def days_ago(n):
+    return (dt.date.today() - dt.timedelta(days=n)).isoformat()
+
+
+def find_repos(seen, count=3):
+    return pick(github_search(f"created:>{days_ago(10)} stars:>100"), seen, count)
+
+
+def find_tools(seen, count=3):
+    """Young command-line and developer tools."""
+    found = []
+    for topic in ("cli", "developer-tools", "devtools"):
+        found += github_search(f"topic:{topic} created:>{days_ago(45)} stars:>40")
+    return pick(sorted(found, key=lambda r: -r["stargazers_count"]), seen, count)
+
+
+TASKS = {"text-generation": "writes text and code", "image-text-to-text": "reads pictures and answers questions",
+         "text-to-image": "makes pictures from text", "text-to-video": "makes video from text",
+         "image-to-video": "turns a picture into video", "text-to-speech": "turns text into speech",
+         "automatic-speech-recognition": "turns speech into text", "image-to-image": "edits pictures",
+         "text-to-audio": "makes sound from text", "translation": "translates between languages",
+         "feature-extraction": "helps you build search", "any-to-any": "works with text, pictures and sound"}
+OPEN_LICENSES = {"apache-2.0", "mit"}
+
+
+def find_models(seen, count=3):
+    """Trending new models on Hugging Face under licences that allow free use."""
+    r = requests.get("https://huggingface.co/api/models", timeout=30,
+                     params={"sort": "trendingScore", "limit": 200, "full": "true"})
+    r.raise_for_status()
+    picked, authors = [], set()
+    for m in r.json():
+        full, tags = m.get("id", ""), m.get("tags") or []
+        licence = next((t.split(":", 1)[1] for t in tags if t.startswith("license:")), "")
+        task = TASKS.get(m.get("pipeline_tag"))
+        author = full.split("/")[0]
+        if ("/" not in full or full in seen or author in authors or not task or licence not in OPEN_LICENSES
+                or m.get("gated") or (m.get("createdAt") or "")[:10] < days_ago(60)
+                or BLOCK.search(full + " " + " ".join(tags))
+                or re.search(r"gguf|awq|gptq|mlx|lora|quant|-[48]bit|fp8", full, re.I)):
+            continue
+        authors.add(author)
+        picked.append({"full": full, "name": full.split("/", 1)[1],
+                       "desc": f"This model {task}. Free to download, {licence} licence.",
+                       "count": m.get("likes", 0), "extra": licence, "icon": "\u2665",
+                       "url": "https://huggingface.co/" + full,
+                       "picture": f"https://cdn-thumbnails.huggingface.co/social-thumbnails/models/{full}.png"})
+        if len(picked) == count:
+            break
+    return picked
+
+
+def find_tricks(seen, count=3):
+    """Coding tricks from the list above, the ones not shown yet first."""
+    fresh = [t for t in TIPS if "tip:" + t[0] not in seen] or TIPS
+    return [{"full": "tip:" + t[0], "name": t[0], "desc": t[1], "url": None} for t in fresh[:count]]
+
+
+TOPICS = {
+    "repos": {"find": find_repos, "noun": "new GitHub repos", "short": "new repos", "news": "Developer news"},
+    "models": {"find": find_models, "noun": "free AI models", "short": "free AI models", "news": "AI news"},
+    "tools": {"find": find_tools, "noun": "new developer tools", "short": "new tools", "news": "Tool news"},
+    "tricks": {"find": find_tricks, "noun": "coding tricks", "short": "coding tricks", "news": "Coding desk"},
+}
 
 
 OUTRO = {"kind": "outro", "title": "Comment LINK", "body": "Follow " + HANDLE + " to get the links",
@@ -73,42 +163,53 @@ FORMATS = ["countdown", "news", "quiz", "tip-first"]
 VOICES = ["am_puck", "af_heart", "am_michael"]
 
 
-def build_scenes(repos, tip, form):
-    """Each format opens, orders and talks about the projects in its own way."""
-    n = len(repos)
-    many = f"{n} new GitHub repo" + ("s" if n != 1 else "")
-    order = list(reversed(repos)) if form == "countdown" else list(repos)
+def build_scenes(items, tip, form, topic):
+    """Each format opens, orders and talks about the day's topic in its own way."""
+    words, tricks = TOPICS[topic], topic == "tricks"
+    n = len(items)
+    many = f"{n} {words['noun']}"
+    order = list(reversed(items)) if form == "countdown" else list(items)
     scenes = []
     for i, r in enumerate(order):
         spoken = re.sub(r"[-_]", " ", r["name"])
-        about = clean(r["desc"], 80).rstrip(".")
+        about = r["desc"].rstrip(".") if tricks or topic == "models" else clean(r["desc"], 80).rstrip(".")
+        named = f"{spoken}. {about}."
         if form == "countdown":
-            badge, say = f"#{n - i}", f"Number {n - i}. {spoken}. {about}."
+            badge, say = f"#{n - i}", f"Number {n - i}. {named}"
         elif form == "news":
             lead = "First story." if i == 0 else "And finally." if i == n - 1 else "Next up."
-            badge, say = f"NEWS {i + 1}", f"{lead} {spoken} has arrived. The makers describe it like this: {about}."
+            badge, say = f"NEWS {i + 1}", f"{lead} {named}"
         elif form == "quiz":
             letter = "ABC"[i]
-            badge, say = letter, f"Option {letter}: {spoken}. {about}."
+            badge, say = letter, f"Option {letter}. {named}"
         else:
-            lead = "First up," if i == 0 else "Last one," if i == n - 1 else "Then there is"
-            badge, say = f"{i + 1}/{n}", f"{lead} {spoken}. {about}."
-        scenes.append({"kind": "repo", "repo": r, "title": r["name"], "body": r["desc"], "rank": i + 1,
-                       "badge": badge, "stars": r["stars"], "lang": r["lang"], "say": say})
-    tip_scene = {"kind": "tip", "title": tip[0], "body": tip[1], "label": "DEV TIP", "say": "Today's tip. " + tip[1]}
+            lead = "First up," if i == 0 else "Last one," if i == n - 1 else "Then,"
+            badge, say = f"{i + 1}/{n}", f"{lead} {named}"
+        scene = {"kind": "repo", "repo": r, "title": r["name"], "body": r["desc"], "rank": i + 1,
+                 "badge": badge, "say": say}
+        if "count" in r:
+            scene.update(stars=r["count"], lang=r["extra"], icon=r["icon"])
+        scenes.append(scene)
+
     outro = dict(OUTRO)
+    if tricks:
+        outro = {"kind": "outro", "title": "Follow for more", "body": "",
+                 "say": "Which one was new to you? Tell me in the comments, and follow for more."}
     if form == "countdown":
-        hook = {"kind": "hook", "title": "Top new repos", "say": f"Stop scrolling. {many}, counting down."}
+        hook = {"kind": "hook", "title": f"Top {words['short']}", "say": f"Stop scrolling. {many}, counting down."}
     elif form == "news":
-        hook = {"kind": "hook", "title": "Developer news", "say": f"This is your developer news. {many} today."}
+        hook = {"kind": "hook", "title": words["news"], "say": f"{words['news']}. {many} today."}
     elif form == "quiz":
-        hook = {"kind": "hook", "title": "Which would you try?",
-                "say": f"Quick question. Which of these {many} would you try first?"}
-        outro.update(title="Your pick?", say="So, which one is it? Comment your pick, or LINK, to get the links.")
+        ask = "did you already know" if tricks else "would you try first"
+        hook = {"kind": "hook", "title": "Do you know these?" if tricks else "Which would you try?",
+                "say": f"Quick question. Which of these {many} {ask}?"}
+        if not tricks:
+            outro.update(title="Your pick?", say="So, which one is it? Comment your pick, or LINK, to get the links.")
     else:
-        tip_scene["say"] = "Here is a trick to save you time. " + tip[1]
-        return [tip_scene] + scenes + [outro]
-    return [hook] + scenes + [tip_scene, outro]
+        hook = {"kind": "hook", "title": f"{n} {words['short']}", "say": f"Save this one. {many}, straight to the point."}
+    extra = [] if tricks else [{"kind": "tip", "title": tip[0], "body": tip[1], "label": "DEV TIP",
+                                "say": "Today's tip. " + tip[1]}]
+    return [hook] + scenes + extra + [outro]
 
 
 @functools.lru_cache(maxsize=None)
@@ -159,14 +260,14 @@ def pill(d, cx, cy, text, f, fill, ink):
     d.text((cx, cy), text, font=f, fill=ink, anchor="mm")
 
 
-def preview_image(full):
-    """GitHub's share card for a repo. Returns None if it cannot be loaded."""
+def preview_image(url):
+    """The project's share card. Returns None if it cannot be loaded."""
     try:
-        r = requests.get(f"https://opengraph.githubassets.com/1/{full}", timeout=30)
+        r = requests.get(url, timeout=30)
         r.raise_for_status()
         return Image.open(io.BytesIO(r.content)).convert("RGB").resize((1200, 600))
     except Exception as e:
-        print("No preview image for", full, e)
+        print("No preview image at", url, e)
         return None
 
 
@@ -377,7 +478,7 @@ def draw_scene(scene, visual, i, last, t, mouth, style, accent):
 
     if "stars" in scene and t > 0.9:
         count = int(scene["stars"] * ease((t - 0.9) / 1.4))
-        text = f"\u2605 {count:,}" + (f"   {scene['lang']}" if scene["lang"] else "")
+        text = f"{scene['icon']} {count:,}" + (f"   {scene['lang']}" if scene["lang"] else "")
         pill(d, W / 2, 728 + int(50 * (1 - back((t - 0.9) / 0.5))), text, font(42), (28, 34, 60, 255), (255, 214, 90))
 
     title = f"{scene['badge']}  {scene['title']}" if "badge" in scene else scene["title"]
@@ -514,14 +615,16 @@ def build_visuals(scenes):
     visuals = []
     for scene in scenes:
         if scene["kind"] == "hook":
-            visuals.append((None, ["$ gh search repos --sort stars", "searching new projects...", "found some to show you"]))
-        elif scene["kind"] == "repo":
+            visuals.append((None, ["$ whats-new --today", "searching...", "found some to show you"]))
+        elif scene["kind"] == "repo" and scene["repo"]["url"]:
             r = scene["repo"]
             owner, name = r["full"].split("/", 1)
-            code = [f"$ gh repo view {owner}/", f"    {name[:36]}", f"stars: {r['stars']:,}"]
-            visuals.append((preview_image(r["full"]), code))
-        elif scene["kind"] == "tip":
-            visuals.append((None, ["# tip of the day", f"$ {scene['title']}"[:40], "saved to your toolbox"]))
+            code = [f"$ open {owner}/", f"    {name[:36]}", f"{r['icon']} {r['count']:,}"]
+            visuals.append((preview_image(r["picture"]), code))
+        elif scene["kind"] in ("repo", "tip"):
+            visuals.append((None, ["# coding trick", f"$ {scene['title']}"[:40], "saved to your toolbox"]))
+        elif scene["title"] == "Follow for more":
+            visuals.append((None, ["> follow", "new video every day", "see you tomorrow"]))
         else:
             visuals.append((None, ["> add a comment...", "> LINK", "links sent to your DMs!"]))
     return visuals
@@ -568,12 +671,16 @@ def publish(video, caption):
 
 def write_links(history):
     """One permanent page listing the projects from every posted Reel, newest first."""
-    lines = [f"# Links from {HANDLE}", "", "Projects shown in the Reels. Check a project before you run it."]
+    lines = [f"# Links from {HANDLE}", "", "Projects and models shown in the Reels. Check them before you run them."]
     days = {}
     for entry in reversed(history):                              # newest first, one heading per day
-        days.setdefault(entry["date"], []).extend(entry["repos"])
-    for day, names in days.items():
-        lines += ["", f"## {day}", ""] + [f"- [{name}](https://github.com/{name})" for name in names]
+        urls = entry.get("urls")
+        if urls is None:                                          # entries from before topics
+            urls = ["https://github.com/" + name for name in entry["repos"]]
+        if urls:
+            days.setdefault(entry["date"], []).extend(urls)
+    for day, urls in days.items():
+        lines += ["", f"## {day}", ""] + [f"- [{url.split('.com/')[-1].split('.co/')[-1]}]({url})" for url in urls]
     LINKS.write_text("\n".join(lines) + "\n")
 
 
@@ -588,32 +695,45 @@ def main():
     if args.post and not args.again and any(h.get("date") == today for h in history):
         print("Already posted today.")
         return
-    repos = find_repos({name for h in history for name in h["repos"]})
-    if not repos:
-        print("No suitable new repos today. Nothing posted.")
+    day = dt.date.today().toordinal() + int(os.getenv("DAY_SHIFT", "0"))     # picks today's topic and look
+    topic = os.getenv("TOPIC") or list(TOPICS)[day % len(TOPICS)]
+    seen = {name for h in history for name in h["repos"]}
+    try:
+        items = TOPICS[topic]["find"](seen)
+    except Exception as e:
+        print(f"Could not get {topic}:", e)
+        items = []
+    if len(items) < 2:                                            # a thin day: show repos instead
+        topic, items = "repos", find_repos(seen)
+    if not items:
+        print("No suitable new projects today. Nothing posted.")
         return
-    day = dt.date.today().toordinal() + int(os.getenv("DAY_SHIFT", "0"))     # picks today's look
     tip = TIPS[day % len(TIPS)]
-    style, form = styles.STYLES[day % len(styles.STYLES)], FORMATS[day % len(FORMATS)]
+    style = styles.STYLES[day % len(styles.STYLES)]
+    form = FORMATS[(day + day // 4) % len(FORMATS)]
     sound.VOICE = VOICES[day % len(VOICES)]
-    print(f"Style: {style['name']}, format: {form}, voice: {sound.VOICE}")
-    scenes = build_scenes(repos, tip, form)
+    print(f"Topic: {topic}, style: {style['name']}, format: {form}, voice: {sound.VOICE}")
+    scenes = build_scenes(items, tip, form, topic)
     video = OUT / "reel.mp4"
     render(scenes, video, build_visuals(scenes), style)
     durations = [sc["dur"] for sc in scenes]
-    names = "\n".join(f"{n}. {r['name']}" for n, r in enumerate((sc["repo"] for sc in scenes if sc["kind"] == "repo"), 1))
-    opening = {"countdown": f"Counting down {len(repos)} new GitHub repos \U0001F447",
-               "news": "Today's developer news from GitHub \U0001F5DE\uFE0F",
-               "quiz": "Which one would you try first? \U0001F914",
-               "tip-first": f"A quick dev tip, plus {len(repos)} new repos \U0001F4A1"}[form]
-    caption = (f"{opening}\n\n{names}\n\n"
-               "\U0001F4AC Follow and comment LINK to get the links in your DMs.\n"
-               "\U0001F4CC Save this for later.\n\nCheck a project before you run it.")
+    shown = [sc["repo"] for sc in scenes if sc["kind"] == "repo"]
+    names = "\n".join(f"{n}. {r['name']}" for n, r in enumerate(shown, 1))
+    noun = TOPICS[topic]["noun"]
+    opening = {"countdown": f"Counting down {len(shown)} {noun} \U0001F447",
+               "news": f"{TOPICS[topic]['news']}: {len(shown)} {noun} \U0001F5DE\uFE0F",
+               "quiz": "Which one did you know? \U0001F914" if topic == "tricks" else "Which one would you try first? \U0001F914",
+               "tip-first": f"{len(shown)} {noun} worth saving \U0001F4A1"}[form]
+    ask = ("\U0001F4AC Tell me which one was new to you." if topic == "tricks"
+           else "\U0001F4AC Follow and comment LINK to get the links in your DMs.")
+    check_first = "" if topic == "tricks" else "\n\nCheck a project before you run it."
+    caption = f"{opening}\n\n{names}\n\n{ask}\n\U0001F4CC Save this for later.{check_first}"
     (OUT / "caption.txt").write_text(caption)
     print(f"Made {video} ({sum(durations):.1f}s)\n{caption}")
     if args.post:
         media_id = publish(video, caption)
-        history.append({"date": today, "repos": [r["full"] for r in repos]})
+        history.append({"date": today, "topic": topic, "repos": [r["full"] for r in shown],
+                        "urls": [r["url"] for r in shown if r["url"]]})
         HISTORY.write_text(json.dumps(history[-200:], indent=1))
         write_links(history[-200:])
         print("Posted:", media_id)
