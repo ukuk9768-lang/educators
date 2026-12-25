@@ -16,7 +16,7 @@ HANDLE = "@educators_.files"
 OUT, HISTORY, LINKS = Path("out"), Path("history.json"), Path("LINKS.md")
 FONT_DIR = Path("/usr/share/fonts/truetype/dejavu")
 BLOCK = re.compile(r"hack|crack|cheat|exploit|bypass|jailbreak|pentest|stealer|keygen|airdrop|"
-                   r"crypto|wallet|casino|betting|porn|nsfw|nude|uncensor|abliterat|heretic|roleplay|free[- ]?download|activator", re.I)
+                   r"crypto|wallet|casino|betting|porn|nsfw|nude|uncensor|abliterat|heretic|roleplay|f[-_*u]?ck|shit|free[- ]?download|activator", re.I)
 TIPS = [
     ("git switch", "Use git switch to change branches. It is clearer than git checkout."),
     ("git stash", "Use git stash to set unfinished work aside, then git stash pop to get it back."),
