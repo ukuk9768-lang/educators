@@ -2,6 +2,12 @@
 
 Projects shown in the Reels. Check a project before you run it.
 
+## 2026-12-25
+
+- [yetone/alma](https://github.com/yetone/alma)
+- [khanhduytran0/3uFPSync](https://github.com/khanhduytran0/3uFPSync)
+- [Cosmo/pectin](https://github.com/Cosmo/pectin)
+
 ## 2026-12-24
 
 - [Taichu-AI/ZDTaichu5.1-4B](https://github.com/Taichu-AI/ZDTaichu5.1-4B)
