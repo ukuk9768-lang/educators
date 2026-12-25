@@ -662,9 +662,21 @@ def upload(video, caption):
     return box["id"]
 
 
+def upload_with_retry(video, caption, tries=3):
+    """Instagram sometimes fails to process a good file. Nothing is public yet, so trying again is safe."""
+    for n in range(1, tries + 1):
+        try:
+            return upload(video, caption)
+        except (RuntimeError, requests.RequestException) as e:
+            if n == tries:
+                raise
+            print(f"Upload attempt {n} failed, trying again:", e)
+            time.sleep(60)
+
+
 def publish(video, caption):
     user, auth = os.environ["IG_USER_ID"], {"Authorization": f"Bearer {os.environ['IG_TOKEN']}"}
-    box = upload(video, caption)
+    box = upload_with_retry(video, caption)
     return check(requests.post(f"{API}/{user}/media_publish", headers=auth, timeout=60,
                                data={"creation_id": box}))["id"]
 
@@ -738,7 +750,7 @@ def main():
         write_links(history[-200:])
         print("Posted:", media_id)
     elif os.getenv("IG_TOKEN") and os.getenv("IG_USER_ID"):
-        upload(video, caption)                        # test run: upload and check, but never publish
+        upload_with_retry(video, caption)             # test run: upload and check, but never publish
         print("Test only. Nothing was published.")
 
 
