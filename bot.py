@@ -863,7 +863,11 @@ def main():
     (OUT / "caption.txt").write_text(caption)
     print(f"Made {video} ({sum(durations):.1f}s)\n{caption}")
     if args.post:
-        media_id = publish(video, caption)
+        try:
+            media_id = publish(video, caption)
+        except Exception:
+            make_youtube(scenes, shown, topic, style, "youtube")     # YouTube still gets today's video
+            raise
         history.append({"date": today, "topic": topic, "repos": [r["full"] for r in shown],
                         "urls": [r["url"] for r in shown if r["url"]]})
         HISTORY.write_text(json.dumps(history[-200:], indent=1))
@@ -871,9 +875,11 @@ def main():
         print("Posted:", media_id)
         make_youtube(scenes, shown, topic, style, "youtube")
     elif os.getenv("IG_TOKEN") and os.getenv("IG_USER_ID"):
-        upload_with_retry(video, caption)             # test run: upload and check, but never publish
-        print("Test only. Nothing was published.")
-        make_youtube(scenes, shown, topic, style, "youtube-test")
+        try:
+            upload_with_retry(video, caption)         # test run: upload and check, but never publish
+            print("Test only. Nothing was published.")
+        finally:
+            make_youtube(scenes, shown, topic, style, "youtube-test")
 
 
 if __name__ == "__main__":
