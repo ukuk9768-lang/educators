@@ -1,5 +1,5 @@
 """Daily dev Reel: find repos, narrate, animate, post. Run with --post to publish."""
-import argparse, datetime as dt, functools, io, json, math, os, random, re, subprocess, time
+import argparse, base64, datetime as dt, functools, io, json, math, os, random, re, subprocess, time
 from pathlib import Path
 
 import numpy as np
@@ -622,6 +622,8 @@ def build_visuals(scenes):
             visuals.append((preview_image(r["picture"]), code))
         elif scene["kind"] in ("repo", "tip"):
             visuals.append((None, ["# coding trick", f"$ {scene['title']}"[:40], "saved to your toolbox"]))
+        elif scene["title"] == "Links below":
+            visuals.append((None, ["$ cat description", "links are all there", "see you tomorrow"]))
         elif scene["title"] == "Follow for more":
             visuals.append((None, ["> follow", "new video every day", "see you tomorrow"]))
         else:
@@ -634,6 +636,72 @@ def check(response):
     if not response.ok or "error" in body:
         raise RuntimeError(f"Instagram error {response.status_code}: {body}")
     return body
+
+
+def youtube_scenes(scenes, topic):
+    """The same video with an ending that fits YouTube, where there are no automatic messages."""
+    if topic == "tricks":
+        outro = {"kind": "outro", "title": "Follow for more", "body": "",
+                 "say": "Which one was new to you? Tell me in the comments, and subscribe for more."}
+    else:
+        outro = {"kind": "outro", "title": "Links below", "body": "Subscribe for a new video every day",
+                 "say": "The links are in the description. Subscribe, so you do not miss tomorrow's video."}
+    return [dict(sc) for sc in scenes[:-1]] + [outro]
+
+
+def youtube_text(shown, topic):
+    """Title and description. YouTube allows 100 characters in a title and no angle brackets."""
+    noun = TOPICS[topic]["noun"]
+    title = f"{len(shown)} {noun}: " + ", ".join(r["name"] for r in shown)
+    if len(title) > 100:
+        title = title[:100].rsplit(",", 1)[0]
+    lines = [f"{n}. {r['name']}\n{r['url'] or r['desc']}" for n, r in enumerate(shown, 1)]
+    text = f"{len(shown)} {noun}\n\n" + "\n\n".join(lines)
+    if topic != "tricks":
+        text += "\n\nCheck a project before you run it."
+    return tuple(re.sub(r"[<>]", "", s) for s in (title, text))
+
+
+def hand_to_youtube(video, title, description, branch):
+    """Leaves the video and its text on a branch, where the Zapier workflow picks them up."""
+    repo, auth = os.environ["GITHUB_REPOSITORY"], {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"]}
+    git = f"https://api.github.com/repos/{repo}/git"
+
+    def send(method, path, body):
+        r = requests.request(method, f"{git}/{path}", headers=auth, json=body, timeout=300)
+        r.raise_for_status()
+        return r.json()
+
+    def blob(data):
+        body = {"content": base64.b64encode(data).decode(), "encoding": "base64"}
+        return {"mode": "100644", "type": "blob", "sha": send("POST", "blobs", body)["sha"]}
+
+    film = {"path": "youtube.mp4", **blob(video.read_bytes())}
+    tree = send("POST", "trees", {"tree": [film]})["sha"]
+    first = send("POST", "commits", {"message": "Video for YouTube", "tree": tree, "parents": []})["sha"]
+    meta = {"date": dt.date.today().isoformat(), "title": title, "description": description,
+            "video": f"https://raw.githubusercontent.com/{repo}/{first}/youtube.mp4"}
+    tree = send("POST", "trees", {"tree": [film, {"path": "youtube.json", **blob(json.dumps(meta).encode())}]})["sha"]
+    head = send("POST", "commits", {"message": "Text for YouTube", "tree": tree, "parents": [first]})["sha"]
+    if requests.get(f"{git}/ref/heads/{branch}", headers=auth, timeout=30).ok:
+        send("PATCH", f"refs/heads/{branch}", {"sha": head, "force": True})
+    else:
+        send("POST", "refs", {"ref": f"refs/heads/{branch}", "sha": head})
+
+
+def make_youtube(scenes, shown, topic, style, branch):
+    """A problem here must not disturb Instagram, so it is reported and nothing else."""
+    if not os.getenv("GITHUB_REPOSITORY"):
+        return
+    try:
+        styles.TICKER = "LINKS IN THE DESCRIPTION"
+        cut = youtube_scenes(scenes, topic)
+        video = OUT / "youtube.mp4"
+        render(cut, video, build_visuals(cut), style)
+        hand_to_youtube(video, *youtube_text(shown, topic), branch)
+        print("YouTube video is ready on branch", branch)
+    except Exception as e:
+        print("Could not prepare the YouTube video:", e)
 
 
 def upload(video, caption):
@@ -764,9 +832,11 @@ def main():
         HISTORY.write_text(json.dumps(history[-200:], indent=1))
         write_links(history[-200:])
         print("Posted:", media_id)
+        make_youtube(scenes, shown, topic, style, "youtube")
     elif os.getenv("IG_TOKEN") and os.getenv("IG_USER_ID"):
         upload_with_retry(video, caption)             # test run: upload and check, but never publish
         print("Test only. Nothing was published.")
+        make_youtube(scenes, shown, topic, style, "youtube-test")
 
 
 if __name__ == "__main__":

@@ -91,6 +91,9 @@ def newsroom(i, T, accent):
     return img
 
 
+TICKER = "COMMENT LINK FOR THE LINKS"
+
+
 def desk(img, T, accent):
     """The newsreader's desk and ticker, drawn over the host."""
     d = ImageDraw.Draw(img, "RGBA")
@@ -98,7 +101,7 @@ def desk(img, T, accent):
     d.rectangle((90, 1625, 990, 1650), fill=accent)
     d.text((W / 2, 1715), "DEV NEWS", font=font(SANS, 54), fill=WHITE, anchor="mm")
     d.rectangle((0, 1800, W, 1880), fill=accent)
-    text = "NEW ON GITHUB  \u2022  COMMENT LINK FOR THE LINKS  \u2022  FOLLOW FOR MORE  \u2022  "
+    text = f"NEW EVERY DAY  \u2022  {TICKER}  \u2022  FOLLOW FOR MORE  \u2022  "
     f = font(SANS, 40)
     step = f.getlength(text)
     x = -(T * 170) % step - step
