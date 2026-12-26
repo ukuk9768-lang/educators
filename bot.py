@@ -790,6 +790,12 @@ def diagnose():
         data = pages.get("data", [])
         print("Check: pages visible:", len(data), why(pages), "| this account linked to one:",
               any((p.get("instagram_business_account") or {}).get("id") == user for p in data))
+        for n, p in enumerate(data, 1):
+            linked = get(p["id"], fields="instagram_business_account{username},connected_instagram_account{username}")
+            for field in ("instagram_business_account", "connected_instagram_account"):
+                ig = linked.get(field)
+                print(f"Check: page {n} {field}:", "none" if not ig else
+                      f"present, is {HANDLE}: {'@' + str(ig.get('username')) == HANDLE}, same ID: {ig.get('id') == user}")
     except Exception as e:
         print("Check failed:", type(e).__name__)
 
