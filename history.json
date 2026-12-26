@@ -38,5 +38,19 @@
    "khanhduytran0/3uFPSync",
    "Cosmo/pectin"
   ]
+ },
+ {
+  "date": "2026-12-26",
+  "topic": "repos",
+  "repos": [
+   "fursonek/smooth",
+   "anomalyco/bloodshot",
+   "Sudhendra/pretrain-index"
+  ],
+  "urls": [
+   "https://github.com/fursonek/smooth",
+   "https://github.com/anomalyco/bloodshot",
+   "https://github.com/Sudhendra/pretrain-index"
+  ]
  }
 ]

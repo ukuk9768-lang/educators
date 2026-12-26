@@ -1,6 +1,12 @@
 # Links from @educators_.files
 
-Projects shown in the Reels. Check a project before you run it.
+Projects and models shown in the Reels. Check them before you run them.
+
+## 2026-12-26
+
+- [fursonek/smooth](https://github.com/fursonek/smooth)
+- [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot)
+- [Sudhendra/pretrain-index](https://github.com/Sudhendra/pretrain-index)
 
 ## 2026-12-25
 
