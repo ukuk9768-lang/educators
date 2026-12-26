@@ -736,6 +736,7 @@ def upload_with_retry(video, caption, tries=3):
             return upload(video, caption)
         except (RuntimeError, requests.RequestException) as e:
             if n == tries:
+                diagnose()
                 raise
             print(f"Upload attempt {n} failed, trying again:", e)
             time.sleep(60)
@@ -761,6 +762,36 @@ def write_links(history):
     for day, urls in days.items():
         lines += ["", f"## {day}", ""] + [f"- [{url.split('.com/')[-1].split('.co/')[-1]}]({url})" for url in urls]
     LINKS.write_text("\n".join(lines) + "\n")
+
+
+def diagnose():
+    """Explains why Instagram refuses the account. Prints only yes/no answers and permission names."""
+    token, user = os.getenv("IG_TOKEN"), os.getenv("IG_USER_ID")
+    if not token or not user:
+        return
+    auth = {"Authorization": f"Bearer {token}"}
+
+    def get(path, **params):
+        return requests.get(f"{API}/{path}", headers=auth, params=params, timeout=30).json()
+
+    def why(body):
+        e = body.get("error")
+        return "yes" if not e else f"no (code {e.get('code')}, subcode {e.get('error_subcode')})"
+
+    try:
+        print("Check: account readable:", why(get(user, fields="username")))
+        info = get("debug_token", input_token=token).get("data", {})
+        print("Check: key valid:", info.get("is_valid"), "| permissions:", ", ".join(info.get("scopes", [])))
+        for g in info.get("granular_scopes", []):
+            ids = g.get("target_ids")
+            print("Check:", g.get("scope"), "covers", "everything" if ids is None else
+                  f"{len(ids)} item(s), includes this account: {user in ids}")
+        pages = get("me/accounts", fields="instagram_business_account")
+        data = pages.get("data", [])
+        print("Check: pages visible:", len(data), why(pages), "| this account linked to one:",
+              any((p.get("instagram_business_account") or {}).get("id") == user for p in data))
+    except Exception as e:
+        print("Check failed:", type(e).__name__)
 
 
 def token_life():
